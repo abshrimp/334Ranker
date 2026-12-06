@@ -5,11 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = past date, isolated server storage; live = normal run'
+        description: 'test = past date; live = manual run; scheduled = external daily trigger; diagnose = public HTTP connectivity only'
         type: choice
         options:
           - test
           - live
+          - scheduled
+          - diagnose
         default: test
       test_publish:
         description: "Test only: actually publish both posts to X"
@@ -35,14 +37,12 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: collect-334
-  cancel-in-progress: false
 env:
   TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
   SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
-  PREPARE_BEFORE_MS: ${{ vars.PREPARE_BEFORE_MS || '40000' }}
-  SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '10000' }}
+  PREPARE_BEFORE_MS: ${{ vars.PREPARE_BEFORE_MS || '120000' }}
+  SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '61000' }}
+  SEARCH_END_OFFSET_MS: ${{ vars.SEARCH_END_OFFSET_MS || '59999' }}
   KEYWORD: ${{ vars.KEYWORD || '334' }}
   TOP_N: ${{ vars.TOP_N || '30' }}
   SPECIAL_RESULT_MS: ${{ vars.SPECIAL_RESULT_MS || '334' }}
@@ -51,6 +51,8 @@ env:
   PAGE_COUNT: ${{ vars.PAGE_COUNT || '20' }}
   MAX_PAGES: ${{ vars.MAX_PAGES || '30' }}
   HTTP_TIMEOUT_MS: ${{ vars.HTTP_TIMEOUT_MS || '20000' }}
+  METADATA_TIMEOUT_MS: ${{ vars.METADATA_TIMEOUT_MS || '20000' }}
+  METADATA_ATTEMPTS: ${{ vars.METADATA_ATTEMPTS || '3' }}
   IMAGE_SCALE: ${{ vars.IMAGE_SCALE || '3' }}
   AVATAR_TIMEOUT_MS: ${{ vars.AVATAR_TIMEOUT_MS || '5000' }}
   ARTIFACT_RETENTION_DAYS: ${{ vars.ARTIFACT_RETENTION_DAYS || '30' }}
@@ -69,9 +71,88 @@ env:
   MEDIA_CHUNK_BYTES: ${{ vars.MEDIA_CHUNK_BYTES || '1048576' }}
   TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
   TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
-  PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
+  PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'scheduled') || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
 jobs:
+  diagnose:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' }}
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Diagnose public HTTP connectivity
+        shell: bash
+        run: |
+          set -uo pipefail
+          html=$(mktemp)
+          trap 'rm -f "$html"' EXIT
+          status=$(curl --max-time 20 --silent --show-error --output "$html" --write-out '%{http_code}' https://x.com/)
+          result=$?
+          printf 'curl exit code: %s\nHTTP status: %s\n' "$result" "$status"
+          if [[ "$result" != 0 ]]; then
+            echo 'Network or protocol error; stopped.'
+          elif [[ "$status" == 200 ]]; then
+            python3 - "$html" <<'PY'
+          import sys
+          import re
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          from pathlib import Path
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.scripts = []
+                  self.inline = 0
+                  self.total = 0
+
+              def handle_starttag(self, tag, attrs):
+                  if tag != 'script':
+                      return
+                  self.total += 1
+                  src = dict(attrs).get('src')
+                  if src:
+                      self.scripts.append(src)
+                  else:
+                      self.inline += 1
+
+          raw = Path(sys.argv[1]).read_bytes()
+          html = raw.decode('utf-8', errors='replace')
+          page = Page()
+          page.feed(html)
+          main = set()
+          print('HTML bytes:', len(raw))
+          print('Initial state marker:', '__INITIAL_STATE__' in html)
+          print('Feature switch marker:', 'featureSwitch' in html)
+          print('Script tags:', page.total)
+          print('Inline scripts:', page.inline)
+          print('External scripts:', len(page.scripts))
+          for src in page.scripts:
+              url = urlsplit(src)
+              if url.scheme == 'https' and url.hostname == 'abs.twimg.com' and re.fullmatch(r'/responsive-web/client-web/main\.[A-Za-z0-9_-]+\.js', url.path) and not url.query and not url.fragment and not url.username and not url.password:
+                  main.add(src)
+          print('Exact main.js candidates:', len(main))
+          for src in sorted(main):
+              print('Main script:', src)
+          # List only known public static CDN paths; omit query strings and
+          # unknown hosts/paths so no arbitrary response data enters CI logs.
+          for src in page.scripts[:100]:
+              url = urlsplit(src)
+              if url.scheme == 'https' and url.hostname == 'abs.twimg.com' and re.fullmatch(r'/responsive-web/client-web/[A-Za-z0-9_.-]+\.js', url.path):
+                  print('Static script:', url.path)
+              else:
+                  print('Other external script (URL omitted)')
+          PY
+            echo 'Diagnostic complete. No API calls or publication performed.'
+          elif [[ "$status" == 403 || "$status" == 429 ]]; then
+            echo 'Access refused or rate limited; stopped.'
+          else
+            echo 'Unexpected HTTP status; stopped.'
+          fi
   collect:
+    # A disabled GitHub schedule never allocates a runner or enters the collect lock.
+    if: ${{ (github.event_name == 'schedule' && (vars.BUILTIN_CRON_ENABLED || 'true') == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode != 'diagnose' && (inputs.mode != 'scheduled' || (inputs.day == '' && inputs.recovery_run_id == ''))) }}
+    concurrency:
+      group: collect-334
+      cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
     env:
@@ -88,6 +169,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Node dependencies
+        run: npm ci
       - name: Test
         run: npm test
       - name: Prepare renderer
@@ -118,7 +201,7 @@ jobs:
           X_POST_CSRF_TOKEN: ${{ secrets.X_POST_CSRF_TOKEN }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
-          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'live' }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
           TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
         run: node collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
@@ -142,6 +225,10 @@ jobs:
           REPORT_PATH: ${{ steps.report.outputs.path }}
           RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
           X_WEB_BEARER: ${{ secrets.X_WEB_BEARER }}
+          X_SEARCH_AUTH_TOKEN: ${{ secrets.X_SEARCH_AUTH_TOKEN }}
+          X_SEARCH_CSRF_TOKEN: ${{ secrets.X_SEARCH_CSRF_TOKEN }}
+          X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
+          X_CSRF_TOKEN: ${{ secrets.X_CSRF_TOKEN }}
           X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
           X_POST_CSRF_TOKEN: ${{ secrets.X_POST_CSRF_TOKEN }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}

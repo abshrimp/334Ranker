@@ -44,19 +44,45 @@ def main():
                 await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
             }''')
             if args.require_apple_emoji:
-                # Verify the actual platform font used, not just the CSS font-family string.
-                page.evaluate("""() => { const span=document.createElement('span');
-                    span.id='emoji-font-probe'; span.style.fontFamily='Apple Color Emoji';
-                    span.textContent='\U0001f3c6'; document.body.append(span); }""")
+                # Force a visible, laid-out and painted emoji before asking CDP.
+                page.evaluate("""async () => {
+                    const span = document.createElement('span');
+                    span.id = 'emoji-font-probe';
+                    Object.assign(span.style, {
+                        fontFamily: '"Apple Color Emoji"', fontSize: '32px',
+                        position: 'fixed', top: '8px', left: '8px',
+                        display: 'inline-block', zIndex: '2147483647',
+                        color: '#000', background: '#fff', visibility: 'visible'
+                    });
+                    span.textContent = '\U0001f3c6';
+                    document.body.append(span);
+                    await document.fonts.ready;
+                    span.getBoundingClientRect();
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                }""")
+                locator = page.locator('#emoji-font-probe')
                 session = page.context.new_cdp_session(page)
-                session.send('DOM.enable'); session.send('CSS.enable')
-                doc = session.send('DOM.getDocument')
-                probe = session.send('DOM.querySelector', {'nodeId':doc['root']['nodeId'], 'selector':'#emoji-font-probe'})
-                fonts = session.send('CSS.getPlatformFontsForNode', {'nodeId':probe['nodeId']})['fonts']
-                if not any('Apple Color Emoji' in f['familyName'] and f['glyphCount'] > 0 for f in fonts):
-                    raise RuntimeError(f'Apple Color Emoji did not render: {fonts}')
-                page.locator('#emoji-font-probe').evaluate('(e) => e.remove()')
-                session.detach()
+                try:
+                    session.send('DOM.enable')
+                    session.send('CSS.enable')
+                    fonts = []
+                    for attempt in range(3):
+                        # Capture in memory only, forcing a compositor paint.
+                        locator.screenshot(animations='disabled')
+                        doc = session.send('DOM.getDocument')
+                        probe = session.send('DOM.querySelector', {
+                            'nodeId': doc['root']['nodeId'], 'selector': '#emoji-font-probe'})
+                        fonts = session.send('CSS.getPlatformFontsForNode',
+                                             {'nodeId': probe['nodeId']})['fonts']
+                        if any('Apple Color Emoji' in f['familyName'] and f['glyphCount'] > 0
+                               for f in fonts):
+                            break
+                        page.wait_for_timeout(200)
+                    else:
+                        raise RuntimeError(f'Apple Color Emoji verification failed after paint: {fonts}')
+                finally:
+                    locator.evaluate('(e) => e.remove()')
+                    session.detach()
             table = page.locator('#table')
             box = table.bounding_box()
             if not box or abs(box['width'] - 589) > 0.01:

@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {settings} from '../src/settings.mjs';
 import {finalize} from '../src/finalize.mjs';
-import {canPublishTop,publishOnce} from '../src/report.mjs';
+import {canPublishTop,publishOnce,winnerPostUrl,saveReport} from '../src/report.mjs';
 const day='2026-12-07';
 const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0,distanceMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
 async function withDir(fn){const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-'));try{await fn({...settings({}),output,publish:true,receiver:'https://example.test',token:'mock'});}finally{await fs.rm(output,{recursive:true,force:true});}}
 test('split render stage posts after PNG, then delivers final report',()=>withDir(async c=>{const calls=[],report=sample();const res=await finalize(report,c,{today:day,renderFn:async()=>{calls.push('render');return {data:Buffer.from('sample'),png:'test'}},claimFn:async()=>{calls.push('claim');return true},publisher:{upload:async()=>{calls.push('upload');return '3'},post:async(text,id)=>{assert.equal(id,'3');assert.equal(text,"Today's top 30");calls.push('post');return '4'}},deliverFn:async(_,r,files)=>{assert.equal(r.publication.top.id,'4');assert.ok(files.png);calls.push('deliver')}});assert.equal(res.failed,false);assert.deepEqual(calls,['render','upload','claim','post','deliver']);assert.equal(JSON.parse(await fs.readFile(path.join(c.output,day+'.json'))).publication.top.id,'4');}));
 test('partial results and failed rendering still get delivered without posting',()=>withDir(async c=>{c.renderAttempts=1;const report=sample();report.paginationExhausted=false;let sent=false;const res=await finalize(report,c,{today:day,renderFn:async()=>{throw Error('render failed')},makePublisher:async()=>assert.fail('unexpected publication'),deliverFn:async(_,r,files)=>{assert.equal(r.renderError,'render failed');assert.equal(files.png,undefined);sent=true}});assert.equal(res.failed,true);assert.equal(sent,true);}));
 test('winner reservation does not prevent independent top publication',()=>withDir(async c=>{const report=sample();assert.equal(await publishOnce(c,report,'winner',async()=>assert.fail('duplicate post'),async()=>false),false);assert.equal(canPublishTop(c,report,day),true);assert.equal(canPublishTop(c,sample(),'2026-12-08'),false);}));
-test('prepare timing is configurable',()=>{assert.equal(settings({}).prepareBeforeMs,40000);assert.equal(settings({PREPARE_BEFORE_MS:'60000'}).prepareBeforeMs,60000);assert.throws(()=>settings({PREPARE_BEFORE_MS:'-1'}));});
+test('prepare timing is configurable',()=>{assert.equal(settings({}).prepareBeforeMs,120000);assert.equal(settings({PREPARE_BEFORE_MS:'60000'}).prepareBeforeMs,60000);assert.throws(()=>settings({PREPARE_BEFORE_MS:'-1'}));});
 test('Apple emoji stylesheet and explicit medal font',async()=>{
  const {rankingHtml}=await import('../src/render.mjs');
  const report=sample();report.ranking[0].displayName='sample';
@@ -38,3 +38,20 @@ test('ranking renders Name, ID and Result in order without Source',async()=>{
  report.ranking[0].username=null;
  assert.match(await rankingHtml(report,settings({}),{avatars:false}),/class="s5 user-id">—<\/td>/);
 });
+
+test('winner links use the screen name and safely fall back when unavailable',()=>{
+ const id='2129283384065352153';
+ assert.equal(winnerPostUrl({username:'example_123',id}),`https://x.com/example_123/status/${id}`);
+ assert.equal(winnerPostUrl({username:null,id}),`https://x.com/i/web/status/${id}`);
+ assert.equal(winnerPostUrl({username:'invalid/name',id}),`https://x.com/i/web/status/${id}`);
+ assert.throws(()=>winnerPostUrl({username:'example_123',id:'not-an-id'}),/Invalid winner post ID/);
+});
+
+test('saved reports and CSV omit redundant timing fields without mutating ranking',()=>withDir(async c=>{
+ const report=sample();Object.assign(report.ranking[0],{timeJst:'03:33:59.995',elapsedMs:-5,distanceMs:5});
+ const csv=await saveReport(c,report),saved=JSON.parse(await fs.readFile(path.join(c.output,day+'.json'),'utf8'));
+ assert.equal(csv.split('\n')[0],'rank,user_id,username,post_id,elapsed_ms');
+ assert.equal(csv.split('\n')[1],'"1","1","","1","-5"');
+ assert.equal(saved.ranking[0].elapsedMs,-5);assert.ok(!('distanceMs' in saved.ranking[0]));assert.ok(!('timeJst' in saved.ranking[0]));
+ assert.equal(report.ranking[0].distanceMs,5);assert.equal(report.ranking[0].timeJst,'03:33:59.995');
+}));

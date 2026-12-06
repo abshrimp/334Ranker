@@ -38,6 +38,15 @@ export function graphqlRows(body) {
   }
   return rows;
 }
+// Select the latest eligible post per stable user ID before ranking.
+export function latestPerUser(posts) {
+  const byUser=new Map();
+  for(const row of posts){
+    const prev=byUser.get(row.userId);
+    if(!prev||row.elapsedMs>prev.elapsedMs||(row.elapsedMs===prev.elapsedMs&&BigInt(row.id)>BigInt(prev.id)))byUser.set(row.userId,row);
+  }
+  return [...byUser.values()];
+}
 export function aggregate(day,rows,source='import',complete=false) {
   const {start,end}=windowFor(day), posts=new Map();
   for(const r of rows) {
@@ -46,8 +55,7 @@ export function aggregate(day,rows,source='import',complete=false) {
     if(ms<start||ms>=end||posts.has(r.id))continue;
     posts.set(r.id,{id:r.id,userId:r.userId,username:typeof r.username==='string'&&/^[A-Za-z0-9_]{1,15}$/.test(r.username)?r.username:null,elapsedMs:ms-start,timeJst:new Date(ms+9*3600000).toISOString().slice(11,23)});
   }
-  const sorted=[...posts.values()].sort((a,b)=>a.elapsedMs-b.elapsedMs||(BigInt(a.id)<BigInt(b.id)?-1:1));
-  const seen=new Set(), ranking=[];
-  for(const row of sorted)if(!seen.has(row.userId)){seen.add(row.userId);ranking.push({...row,rank:ranking.length+1})}
-  return {day,source,complete,participants:ranking.length,validPosts:sorted.length,ranking};
+  const sorted=latestPerUser(posts.values()).sort((a,b)=>a.elapsedMs-b.elapsedMs||(BigInt(a.id)<BigInt(b.id)?-1:1));
+  const ranking=sorted.map((row,i)=>({...row,rank:i+1}));
+  return {day,source,complete,participants:ranking.length,validPosts:posts.size,ranking};
 }

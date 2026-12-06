@@ -1,6 +1,6 @@
 import {jstDay} from './collector.mjs';
 import {render} from './render.mjs';
-import {discoverDefinition} from './definitions.mjs';
+import {discoverBrowserDefinition} from './definitions.mjs';
 import {credentialsFor,authHeaders} from './auth.mjs';
 import {Publisher} from './publish.mjs';
 import {deliver} from './delivery.mjs';
@@ -10,7 +10,7 @@ import {csvFor} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
 export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>{
-  const {postDefinition,postError}=await discoverDefinition(fetch,true,c);
+  const {postDefinition,postError}=await discoverBrowserDefinition(fetch,true,c);
   if(!postDefinition)throw Error(postError||'Missing post definition');
   return new Publisher(postDefinition,authHeaders(credentialsFor('post')),c);
 },today=jstDay(),wait}={}) {

@@ -1,0 +1,15 @@
+name: Diagnose X connection
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Check public HTTP connection
+        run: |
+          curl --max-time 20 -sS -o /dev/null \
+            -w 'HTTP: %{http_code}\nHTTP version: %{http_version}\n' \
+            https://x.com/

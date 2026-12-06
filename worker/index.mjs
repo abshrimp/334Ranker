@@ -20,7 +20,7 @@ function validate(j,day,mode){
  if(!okId(j?.runId)||r?.day!==day||r.mode!==mode||r.runId!==j.runId||typeof j.csv!=='string'||!(j.png===null||typeof j.png==='string')||!Array.isArray(r.ranking)||r.ranking.length>5000)throw new BadRequest(400,'invalid_snapshot');
  if(r.participants!==undefined&&r.participants!==r.ranking.length)throw new BadRequest(400,'participant_mismatch');
  const seen=new Set();for(const row of r.ranking){
-  if(!numericId(row?.userId)||!numericId(row.id)||!Number.isSafeInteger(row.rank)||row.rank<1||row.rank>r.ranking.length||!Number.isSafeInteger(row.elapsedMs)||row.distanceMs!==Math.abs(row.elapsedMs)||seen.has(row.userId))throw new BadRequest(400,'invalid_ranking');seen.add(row.userId);
+  if(!numericId(row?.userId)||!numericId(row.id)||!Number.isSafeInteger(row.rank)||row.rank<1||row.rank>r.ranking.length||!Number.isSafeInteger(row.elapsedMs)||(Object.hasOwn(row,'distanceMs')&&row.distanceMs!==Math.abs(row.elapsedMs))||seen.has(row.userId))throw new BadRequest(400,'invalid_ranking');seen.add(row.userId);
  }
  let png=null;
  if(j.png!==null){if(!/^[A-Za-z0-9+/]*={0,2}$/.test(j.png)||j.png.length%4!==0)throw new BadRequest(400,'invalid_png');png=Buffer.from(j.png,'base64');if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw new BadRequest(400,'invalid_png');}
@@ -41,8 +41,8 @@ async function store(env,j,day,mode){
  // Finish R2 before committing the D1 index; never expose a row with missing objects.
  await Promise.all([env.FILES.put(reportKey,report,{httpMetadata:{contentType:'application/json; charset=utf-8'}}),env.FILES.put(csvKey,j.csv,{httpMetadata:{contentType:'text/csv; charset=utf-8'}}),...(png?[env.FILES.put(pngKey,png,{httpMetadata:{contentType:'image/png'}})]:[])]);
  const statements=[db.prepare(`INSERT INTO ${p}results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(day,j.runId,digest,r.ranking.length,int(r.validPosts),int(r.pages),r.paginationExhausted===true?1:0,str(r.stopReason),reportKey,csvKey,pngKey,new Date().toISOString())];
- // 10 rows × 10 bound parameters = 100, D1's per-statement limit.
- for(let i=0;i<r.ranking.length;i+=10){const rows=r.ranking.slice(i,i+10);statements.push(db.prepare(`INSERT INTO ${p}rankings VALUES ${rows.map(()=>'(?,?,?,?,?,?,?,?,?,?)').join(',')}`).bind(...rows.flatMap(row=>[day,j.runId,row.userId,row.id,row.rank,str(row.username),str(row.displayName),row.elapsedMs,row.distanceMs,str(row.timeJst)])));}
+ // 10 rows × 8 bound parameters = 80, below D1's per-statement limit.
+ for(let i=0;i<r.ranking.length;i+=10){const rows=r.ranking.slice(i,i+10);statements.push(db.prepare(`INSERT INTO ${p}rankings (day,run_id,user_id,post_id,rank,username,display_name,elapsed_ms) VALUES ${rows.map(()=>'(?,?,?,?,?,?,?,?)').join(',')}`).bind(...rows.flatMap(row=>[day,j.runId,row.userId,row.id,row.rank,str(row.username),str(row.displayName),row.elapsedMs])));}
  for(const kind of ['winner','top']){const value=r.publication?.[kind];if(value===undefined)continue;const state=typeof value==='string'?value:str(value?.state)||'unknown';statements.push(db.prepare(`INSERT INTO ${p}posts VALUES (?,?,?,?,?,?)`).bind(day,j.runId,kind,state,str(value?.id),JSON.stringify(value)));}
  try{await db.batch(statements);}catch(e){const prev=await get();if(prev)return prev.digest===digest?json(200,{alreadyStored:true,table:p+'results'}):json(409,{error:'snapshot_conflict'});throw e;}
  return json(201,{table:p+'results'});

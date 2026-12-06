@@ -1,9 +1,17 @@
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {csvFor} from './live-ranking.mjs';
+import {csvFor,compactReport} from './live-ranking.mjs';
 import {claim} from './delivery.mjs';
 import {publicationDateAllowed} from './run-mode.mjs';
+
+export function winnerPostUrl(winner) {
+  const id = winner?.id;
+  if (typeof id !== 'string' || !/^\d+$/.test(id)) throw Error('Invalid winner post ID');
+  const username = winner.username;
+  const account = typeof username === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(username) ? username : 'i/web';
+  return `https://x.com/${account}/status/${id}`;
+}
 
 export function reportPath(c, day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Invalid report date');
@@ -13,7 +21,7 @@ export async function atomicWrite(file,data){const tmp=file+'.'+randomUUID()+'.t
 export async function saveReport(c, report) {
   const base = reportPath(c, report.day);
   await fs.mkdir(c.output, {recursive:true});
-  await atomicWrite(base+'.json', JSON.stringify(report,null,2)+'\n');
+  await atomicWrite(base+'.json', JSON.stringify(compactReport(report),null,2)+'\n');
   const csv = csvFor(report);
   await atomicWrite(base+'.csv', csv);
   return csv;
