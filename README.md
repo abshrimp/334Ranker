@@ -1,9 +1,10 @@
 <h1 align="center">334Ranker</h1>
 
-<p align="center">毎朝 3:34 の「334」を、ミリ秒単位でランキング。</p>
+<p align="center">毎晩 3:34 の「334」を、ミリ秒単位でランキング。</p>
 
 <p align="center">
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-blue">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://github.com/abshrimp/334Ranker/actions/workflows/collect.yml"><img alt="Collect 334" src="https://github.com/abshrimp/334Ranker/actions/workflows/collect.yml/badge.svg"></a>
   <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white">
   <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white">
@@ -18,7 +19,7 @@
 
 ## 概要
 
-334Ranker は、X（Twitter）に投稿された「334」を自動集計し、午前 3:34:00 からの経過時間で順位を決定するシステムです。GitHub Actions で収集・集計・ランキング画像の生成を行い、結果の保存と X への投稿を自動化します。
+334Ranker は、X（Twitter）に投稿された「334」を自動集計し、AM 3:34:00（JST）からの経過時間で順位を決定するシステムです。GitHub Actions で収集・集計・ランキング画像の生成を行い、結果の保存と X への投稿を自動化します。
 
 - Snowflake ID によるミリ秒単位の時刻判定
 - 上位30位、0.334秒、334位を掲載したランキング画像
@@ -216,3 +217,11 @@ node finalize.mjs results/YYYY-MM-DD.json
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |
 | `.github/workflows/` | GitHub Actions |
+
+## 334Ranker について
+
+334Ranker の元祖は [@334Ranker](https://x.com/334Ranker) です。@334Ranker の稼働終了後、334 投稿の文化を引き継ぎ、競技として確立させた本家が [@334_Ranker](https://x.com/334_Ranker) です。@334_Ranker 凍結後、様々な 334 集計 Bot が乱立しましたが、[@Rank334](https://x.com/Rank334) が最後まで生き延び、実質的な3代目となっています。
+
+## ライセンス
+
+[MIT License](LICENSE)
