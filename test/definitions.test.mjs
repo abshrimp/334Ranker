@@ -65,3 +65,24 @@ test('known Made on X feature defaults to false only when live value is absent',
  assert.deepEqual(extractDefinition(js,{flag_a:false,[key]:false}).features,{flag_a:false,[key]:false});
  assert.throws(()=>extractDefinition(def(id,[key,'unknown_feature']),{}),/missing feature flags: unknown_feature/);
 });
+
+const fallbackOpts={metadataAttempts:3,metadataRetryWait:async()=>{},pageLoader:async()=>({scripts:[url],featureSwitch:{defaultConfig:{flag_a:true,flag_b:false}}})};
+test('missing Query ID retries three times, then uses matching HAR definition',async()=>{
+ let reads=0;const result=await discoverBrowserDefinition(async()=>{reads++;return new Response('no definition');},true,fallbackOpts);
+ assert.equal(reads,3);assert.equal(result.definition.queryId,'vLHjqbDv7TPFMBkIIO1nOA');assert.equal(result.postDefinition.queryId,'l4hk8uVGvR-a8kzQ4nOhPA');assert.deepEqual(result.fallbackOperations,['SearchTimeline','CreateTweet']);
+ assert.equal(Object.keys(result.definition.features).length,42);assert.equal(Object.keys(result.postDefinition.features).length,39);
+});
+test('a fresh definition on retry wins over HAR fallback',async()=>{
+ let reads=0;const result=await discoverBrowserDefinition(async()=>new Response(++reads===1?'missing':def()),false,fallbackOpts);
+ assert.equal(reads,2);assert.equal(result.definition.queryId,id);assert.deepEqual(result.fallbackOperations,[]);
+});
+test('missing post definition is retried independently of fresh search definition',async()=>{
+ let reads=0;const result=await discoverBrowserDefinition(async()=>{reads++;return new Response(def());},true,fallbackOpts);
+ assert.equal(reads,3);assert.equal(result.definition.queryId,id);assert.equal(result.postDefinition.queryId,'l4hk8uVGvR-a8kzQ4nOhPA');assert.deepEqual(result.fallbackOperations,['CreateTweet']);
+});
+test('no fallback or retry on denial, missing flags, ambiguous IDs, or login failure',async()=>{
+ for(const [response,error] of [[()=>new Response('',{status:403}),/403/],[()=>new Response('',{status:429}),/429/],[()=>new Response(def(id,['unknown_flag'])),/missing feature/],[()=>new Response(def()+def('zyxwvutsrqponmlkjihgfe')),/ambiguous/]]){
+  let reads=0;await assert.rejects(discoverBrowserDefinition(async()=>{reads++;return response();},false,fallbackOpts),error);assert.equal(reads,1);
+ }
+ let calls=0;await assert.rejects(discoverBrowserDefinition(async()=>{calls++;return new Response(def());},false,{...fallbackOpts,pageLoader:async()=>{throw Error('Authenticated metadata HTTP 403; stopped');}}),/403/);assert.equal(calls,0);
+});

@@ -1,3 +1,4 @@
+import {HAR_DEFINITIONS} from './har-definitions.mjs';
 import {browserPage} from './browser-metadata.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 // Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
@@ -51,7 +52,8 @@ export function extractDefinition(js,flags,operation="SearchTimeline"){
  const re=/\{\s*(?:queryId|["']queryId["'])\s*:\s*["']([\w-]+)["']\s*,\s*(?:operationName|["']operationName["'])\s*:\s*["']([\w]+)["']|\{\s*(?:operationName|["']operationName["'])\s*:\s*["']([\w]+)["']\s*,\s*(?:queryId|["']queryId["'])\s*:\s*["']([\w-]+)["']/g;
  const defs=new Map();
  for(const m of js.matchAll(re)){const id=m[1]??m[4],name=m[2]??m[3];if(name!==operation)continue;check(/^[A-Za-z0-9_-]{20,64}$/.test(id),'invalid query ID');const d=parseLiteral(js.slice(m.index,m.index+40000));const meta=d.metadata;check(d.queryId===id&&d.operationName===name&&d.operationType===(operation==='CreateTweet'?'mutation':'query'),'unexpected operation');check(Array.isArray(meta?.featureSwitches)&&Array.isArray(meta?.fieldToggles),'missing operation metadata');check([...meta.featureSwitches,...meta.fieldToggles].every(safeKey),'invalid metadata key');const sig=JSON.stringify([id,[...new Set(meta.featureSwitches)].sort(),[...new Set(meta.fieldToggles)].sort()]);defs.set(sig,{id,keys:[...new Set(meta.featureSwitches)],toggles:[...new Set(meta.fieldToggles)]});}
- check(defs.size===1,operation+' definition missing or ambiguous');const {id,keys,toggles}=[...defs.values()][0];check(keys.length,'missing feature keys');
+ if(defs.size===0){const error=Error(operation+' definition missing');error.code='QUERY_DEFINITION_MISSING';throw error;}
+ check(defs.size===1,operation+' definition ambiguous');const {id,keys,toggles}=[...defs.values()][0];check(keys.length,'missing feature keys');
  // Only the documented compatibility default is permitted for an absent value.
  const live=k=>Object.hasOwn(flags,k)&&typeof flags[k]==='boolean';
  const missing=keys.filter(k=>!live(k)&&!Object.hasOwn(FEATURE_FALLBACKS,k));check(!missing.length,'missing feature flags: '+missing.join(', '));check(!toggles.length,'unverified '+operation+' field toggles: '+toggles.join(', '));
@@ -67,12 +69,33 @@ export async function discoverDefinition(fetcher=fetch,includePost=false,options
  const read=url=>retry(()=>publicText(url,fetcher),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs});
  const page=options.pageLoader?readSnapshot(await options.pageLoader(options)):readPage(await read('https://x.com/'));
  const js=await read(page.mainUrl);
- const d=extractDefinition(js,page.flags);
+ const fallbackOperations=[];
+ const resolve=operation=>{
+  try{return extractDefinition(js,page.flags,operation);}
+  catch(e){
+   // Only after an authenticated page and current CDN bundle have been read
+   // successfully. Never fall back on HTTP/access errors or conflicting IDs.
+   if(e.code!=='QUERY_DEFINITION_MISSING'||options.allowMissingFallback!==true)throw e;
+   const {capturedAt,...definition}=HAR_DEFINITIONS[operation];
+   fallbackOperations.push(operation);
+   console.warn(operation+' Query ID missing after retries; using HAR definition captured '+capturedAt);
+   return structuredClone(definition);
+  }
+ };
+ const d=resolve('SearchTimeline');
  let postDefinition=null,postError=null;
- if(includePost){try{postDefinition=extractDefinition(js,page.flags,"CreateTweet");}catch(e){postError=e.message;}}
- return {definition:d,postDefinition,postError,source:page.mainUrl};
+ if(includePost){try{postDefinition=resolve("CreateTweet");}catch(e){if(e.code==='QUERY_DEFINITION_MISSING'&&options.retryMissingPost)throw e;postError=e.message;}}
+ return {definition:d,postDefinition,postError,source:page.mainUrl,fallbackOperations};
 }
 
 export function discoverBrowserDefinition(fetcher=fetch,includePost=false,options={}){
- return discoverDefinition(fetcher,includePost,{...options,pageLoader:options.pageLoader??browserPage});
+ const attempts=options.metadataAttempts??3;
+ if(!Number.isSafeInteger(attempts)||attempts<1||attempts>5)throw Error('Invalid METADATA_ATTEMPTS');
+ return retry(attempt=>discoverDefinition(fetcher,includePost,{...options,pageLoader:options.pageLoader??browserPage,
+  retryMissingPost:attempt<attempts,allowMissingFallback:attempt===attempts}),{
+  attempts,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs,
+  shouldRetry:e=>e?.code==='QUERY_DEFINITION_MISSING',
+  wait:options.metadataRetryWait,
+  onRetry:attempt=>console.warn('Query ID not found; refreshing metadata ('+attempt+'/'+attempts+')')
+ });
 }

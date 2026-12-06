@@ -47,7 +47,8 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | SEARCH_START_OFFSET_MS | -10 | 検索対象の開始オフセット |
 | SEARCH_WAIT_MS | 10000 | 検索開始までの待機オフセット |
 | PREPARE_BEFORE_MS | 40000 | 検索開始の何 ms 前に最新定義を取得するか |
-| METADATA_TIMEOUT_MS | 20000 | 公開ページの読み込み・定義待機それぞれの上限 (ms) |
+| METADATA_TIMEOUT_MS | 20000 | ページ読み込み・定義待機それぞれの上限 (ms) |
+| METADATA_ATTEMPTS | 3 | Query ID が見つからない場合の定義取得回数（1〜5） |
 | KEYWORD | 334 | 完全一致する本文 |
 | TOP_N | 30 | 画像の上位順位数（同順位を含む） |
 | SPECIAL_RESULT_MS | 334 | 特別掲載の時刻差（符号付き） |
@@ -257,3 +258,7 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 - `workflow_dispatch` の `recovery_run_id` / `recovery_run_attempt` に以前の実行ID・試行番号を入力すると、その Artifacts から画像・転送を復旧できます。バックアップを使う場合は `recovery_backup` を有効にしてください。手動復旧では誤投稿を防ぐため公開投稿はしません。正常に完了した通常実行を自動再送しません。
 - 部分結果、レンダリング失敗、認証拒否、メディア失敗、投稿成否不明、保存失敗などは Job Summary と JSON に記録します。受信サーバーが利用不能なら、重複防止の予約ができないため公開投稿は行いません。
 - macOS/GitHub上での実行や実際のX通信は未検証です。フォント欠落や外部サービス長期停止時の画像投稿までの完走は保証できません。
+
+### HAR 予備定義
+
+認証済みページと現在の main.js を正常に取得したにもかかわらず、対象の Query ID が存在しない場合に限り、最新定義の取得を `METADATA_ATTEMPTS` 回試行します。全回失敗した操作のみ、2026-12-06 UTC の HAR に記録された HTTP 200 の Query ID・Features の組を `src/har-definitions.mjs` から使用し、使用した操作と採取時刻を記録します。認証エラー、アクセス拒否、レート制限、複数 ID の競合、未知の Feature や Field Toggle の場合はフォールバックしません。古い定義の有効性は保証されず、API へのアクセス拒否を回避する目的では使用しません。HAR 本体や認証情報はリポジトリに保存しません。

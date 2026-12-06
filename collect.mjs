@@ -26,8 +26,8 @@ try {
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
-  const {definition,postDefinition,postError,source}=await discoverBrowserDefinition(fetch,c.publish,c);
-  console.log(`Fresh metadata: ${source.split('/').at(-1)}`);
+  const {definition,postDefinition,postError,source,fallbackOperations}=await discoverBrowserDefinition(fetch,c.publish,c);
+  console.log(`Metadata bundle: ${source.split('/').at(-1)}; HAR fallback: ${fallbackOperations.join(', ')||'none'}`);
   const client=new SearchClient(definition,credentialsFor('search'));
   if(c.publish){
     try{
