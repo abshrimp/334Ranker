@@ -74,7 +74,7 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 | `X_WEB_BEARER` | Web API の認証 |
 | `X_SEARCH_AUTH_TOKEN` | 検索用セッション |
 | `X_SEARCH_CSRF_TOKEN` | 検索用 CSRF トークン |
-| `BUFFER_API_KEY` | Buffer API キー（channels:read、posts:read、posts:write、assets:write） |
+| `BUFFER_API_KEY` | Buffer API キー（account:read、posts:read、posts:write、assets:write） |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
 
 Variable の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
