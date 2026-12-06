@@ -85,13 +85,13 @@ jobs:
       REQUIRE_APPLE_EMOJI: 'true'
       PYTHON_PATH: .venv/bin/python
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install Node dependencies
@@ -106,7 +106,7 @@ jobs:
         run: bash scripts/setup-renderer.sh
       - name: Recover saved artifact (manual only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: ranking-${{ inputs.recovery_run_id }}-${{ inputs.recovery_run_attempt }}${{ inputs.recovery_backup && '-backup' || '' }}
           run-id: ${{ inputs.recovery_run_id }}
@@ -163,7 +163,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(vars.ARTIFACT_TIMEOUT_MINUTES || '5') }}
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ranking-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/
@@ -172,7 +172,7 @@ jobs:
       - name: Backup artifact upload
         if: ${{ always() && steps.artifact.outcome == 'failure' }}
         timeout-minutes: ${{ fromJSON(vars.ARTIFACT_TIMEOUT_MINUTES || '5') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ranking-${{ github.run_id }}-${{ github.run_attempt }}-backup
           path: results/
