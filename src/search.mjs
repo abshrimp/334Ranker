@@ -1,4 +1,4 @@
-import {randomInt} from 'node:crypto';
+import {generateTransactionId} from './transaction.mjs';
 import {authHeaders} from './auth.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 import {windowFor,graphqlRows} from './collector.mjs';
@@ -53,14 +53,11 @@ export class SearchError extends Error{
 }
 // Only for explicitly authorized direct HTTP access. No challenge cookie replay.
 // Access denials and rate limits are never retried.
-function generateTransactionId(){
- const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
- return Array.from({length:94},()=>chars[randomInt(chars.length)]).join('');
-}
+
 
 export class SearchClient{
- constructor(definition,{bearer,authToken,csrfToken,fetcher=fetch}={}){
-  this.d=validateDefinition(definition);this.fetcher=fetcher;
+ constructor(definition,{bearer,authToken,csrfToken,fetcher=fetch,transactionId=fetcher===fetch?generateTransactionId:null}={}){
+  this.d=validateDefinition(definition);this.fetcher=fetcher;this.transactionId=transactionId;
   this.headers=authHeaders({bearer,authToken,csrfToken});
  }
  async page(query,cursor,options={}){
@@ -75,7 +72,10 @@ export class SearchClient{
    'sec-ch-ua-mobile':'?0',
    'sec-ch-ua-platform':'"macOS"',
    'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
-   'x-client-transaction-id':generateTransactionId(),
+   ...(this.transactionId ? {
+    'x-client-transaction-id':
+      await this.transactionId('GET',u.pathname)
+   } : {}),
    'x-twitter-active-user':'yes',
    'x-twitter-auth-type':'OAuth2Session',
    'x-twitter-client-language':'ja'

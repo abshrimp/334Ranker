@@ -1,14 +1,12 @@
-import {createHash,randomInt} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {generateTransactionId} from './transaction.mjs';
 import {retryAfterMs} from './retry.mjs';
 // Authorized X access only; no challenge-cookie reuse. Public post creation is never retried.
 
-function generateTransactionId(){
- const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
- return Array.from({length:94},()=>chars[randomInt(chars.length)]).join('');
-}
+
 
 export class Publisher {
- constructor(definition,headers,c,fetcher=fetch){if(definition?.operation!=='CreateTweet'||!/^[-_\w]{20,64}$/.test(definition.queryId)||!definition.features)throw Error('Invalid CreateTweet definition');if(definition.fieldToggles!==undefined&&(!definition.fieldToggles||typeof definition.fieldToggles!=='object'||Array.isArray(definition.fieldToggles)||Object.entries(definition.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid CreateTweet field toggles');this.d=definition;this.headers=headers;this.c=c;this.fetcher=fetcher;}
+ constructor(definition,headers,c,fetcher=fetch,transactionId=fetcher===fetch?generateTransactionId:null){if(definition?.operation!=='CreateTweet'||!/^[-_\w]{20,64}$/.test(definition.queryId)||!definition.features)throw Error('Invalid CreateTweet definition');if(definition.fieldToggles!==undefined&&(!definition.fieldToggles||typeof definition.fieldToggles!=='object'||Array.isArray(definition.fieldToggles)||Object.entries(definition.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid CreateTweet field toggles');this.d=definition;this.headers=headers;this.c=c;this.fetcher=fetcher;this.transactionId=transactionId;}
  async request(url,body,headers={},expectedStatus){
   const requestHeaders={
    ...this.headers,
@@ -17,7 +15,11 @@ export class Publisher {
    'sec-ch-ua-mobile':'?0',
    'sec-ch-ua-platform':'"macOS"',
    'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
-   'x-client-transaction-id':generateTransactionId(),
+   ...(this.transactionId &&
+     new URL(url).pathname.endsWith('/CreateTweet') ? {
+    'x-client-transaction-id':
+      await this.transactionId('POST',new URL(url).pathname)
+   } : {}),
    'x-twitter-active-user':'yes',
    'x-twitter-auth-type':'OAuth2Session',
    'x-twitter-client-language':'ja',

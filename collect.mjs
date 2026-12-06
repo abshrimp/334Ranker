@@ -1,3 +1,4 @@
+import {prepareTransactionId} from './src/transaction.mjs';
 import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
 import {SearchClient} from './src/search.mjs';
@@ -32,7 +33,9 @@ try {
   for(const comparison of metadataComparison)console.log('Query ID comparison: '+JSON.stringify(comparison));
   report.metadataComparison=metadataComparison;
   await saveReport(c,report);
-  const client=new SearchClient(definition,credentialsFor('search'));
+  await prepareTransactionId();
+ console.log('Transaction generator initialized');
+ const client=new SearchClient(definition,credentialsFor('search'));
   if(c.publish){
     try{
       if(!postDefinition)throw Error(postError||'Missing post definition');

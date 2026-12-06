@@ -12,5 +12,8 @@
     "render": "node render.mjs",
     "receiver": "node receiver.mjs",
     "finalize": "node finalize.mjs"
+  },
+  "dependencies": {
+    "x-client-transaction-id": "0.3.3"
   }
 }
