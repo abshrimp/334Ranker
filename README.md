@@ -15,7 +15,7 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 
 ## 外部 cron（cron-job.org）
 
-GitHub の定期実行は `GITHUB_CRON_ENABLED`（既定 true）で切り替えます。false の場合は schedule イベントの収集ジョブだけがスキップされ、手動テストと外部起動は引き続き利用できます。
+GitHub の定期実行は `BUILTIN_CRON_ENABLED`（既定 true）で切り替えます。false の場合は schedule イベントの収集ジョブだけがスキップされ、手動テストと外部起動は引き続き利用できます。
 
 1. GitHub の fine-grained personal access token を作成し、対象をこのリポジトリだけに限定し、Repository permissions の Actions を Read and write に設定します。有効期限を設定し、期限前に更新してください。トークンをコード・URL・公開ログに記載しないでください。
 2. cron-job.org で毎日 03:00、タイムゾーン Asia/Tokyo、HTTP POST のジョブを作成します。
@@ -32,9 +32,9 @@ GitHub の定期実行は `GITHUB_CRON_ENABLED`（既定 true）で切り替え�
 切り替え前に API 受付と Actions の実行結果を確認してください。テスト用の API 本文は `{"ref":"main","inputs":{"mode":"test","test_publish":false}}` です。外部ジョブを有効にしたら、二重起動を避けるため GitHub 側を無効にします。
 
 ```bash
-gh variable set GITHUB_CRON_ENABLED --body false
+gh variable set BUILTIN_CRON_ENABLED --body false
 # GitHub の定期実行に戻す場合は先に外部ジョブを停止する
-gh variable set GITHUB_CRON_ENABLED --body true
+gh variable set BUILTIN_CRON_ENABLED --body true
 ```
 
 API の成功は起動受付を示すだけで、収集や投稿の成功・ランナーの即時割当を保証しません。Actions の結果を確認してください。重複起動は直列化され、同日の公開投稿は D1 の予約で重複を防ぎますが、収集そのものは複数回実行され得ます。
@@ -101,7 +101,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | IMAGE_SCALE | 3 | PNG の解像度倍率 |
 | ARTIFACT_RETENTION_DAYS | 30 | Artifacts 保持日数 |
 | RESULT_SERVER_URL | 空 | HTTPS 受信サーバーのベース URL |
-| GITHUB_CRON_ENABLED | true | GitHub schedule の収集ジョブを有効化（外部・手動は影響なし） |
+| BUILTIN_CRON_ENABLED | true | GitHub schedule の収集ジョブを有効化（外部・手動は影響なし） |
 | PUBLISH_ENABLED | false | X への投稿を有効化 |
 | ALLOW_MANUAL_PUBLISH | false | 手動 live 実行時にも投稿を許可 |
 | WINNER_TEXT | Today's winner | 優勝者投稿文 |
@@ -109,7 +109,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | X_MEDIA_UPLOAD_URL | https://upload.x.com/i/media/upload.json | 許可された画像アップロード URL |
 | MEDIA_CHUNK_BYTES | 1048576 | APPEND の分割サイズ（バイト、最大5242880） |
 
-Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`GITHUB_CRON_ENABLED=false` で定期収集ジョブをスキップできます。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
+Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`BUILTIN_CRON_ENABLED=false` で定期収集ジョブをスキップできます。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
 
 Secrets:
 

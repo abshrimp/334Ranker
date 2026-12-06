@@ -149,7 +149,7 @@ jobs:
           fi
   collect:
     # A disabled GitHub schedule never allocates a runner or enters the collect lock.
-    if: ${{ (github.event_name == 'schedule' && (vars.GITHUB_CRON_ENABLED || 'true') == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode != 'diagnose' && (inputs.mode != 'scheduled' || (inputs.day == '' && inputs.recovery_run_id == ''))) }}
+    if: ${{ (github.event_name == 'schedule' && (vars.BUILTIN_CRON_ENABLED || 'true') == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode != 'diagnose' && (inputs.mode != 'scheduled' || (inputs.day == '' && inputs.recovery_run_id == ''))) }}
     concurrency:
       group: collect-334
       cancel-in-progress: false
