@@ -1,8 +1,9 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';
-import {SearchClient,definitionFromHar,searchQuery,parsePage} from '../src/search.mjs';
-import {aggregate,windowFor,EPOCH} from '../src/collector.mjs';
-import {rankingPng} from '../src/image.mjs';
-const d=JSON.parse(await fs.readFile(new URL('../config/search.json',import.meta.url),'utf8'));
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {SearchClient,searchQuery,parsePage} from '../src/search.mjs';
+import {windowFor,EPOCH} from '../src/collector.mjs';
+import {rankLive} from '../src/live-ranking.mjs';
+import {settings} from '../src/settings.mjs';
+const d={operation:'SearchTimeline',queryId:'synthetic_test_query_id',variables:{count:20,querySource:'typed_query',product:'Latest'},features:{test_feature:true}};
 const day='2026-12-06',start=windowFor(day).start;
 const id=(ms)=>String((BigInt(ms)-EPOCH)<<22n);
 const tweet=(ms,user='123',text='334')=>({content:{itemContent:{tweet_results:{result:{__typename:'Tweet',rest_id:id(ms),legacy:{user_id_str:user,full_text:text},core:{user_results:{result:{core:{screen_name:'example'}}}}}}}}});
@@ -15,12 +16,11 @@ const opts={transactionId:async(method,path)=>{
  return 'mock-transaction-id';
 },bearer:'authorized-test',authToken:'mock',csrfToken:'mock'};
 test('exact 60-second window and query',()=>{assert.equal(windowFor(day).end-start,60000);assert.match(searchQuery(day),new RegExp(`since_time:${start/1000} until_time:${start/1000+60}`))});
-test('HAR exports only operation metadata',()=>{const u=new URL(`https://x.com/i/api/graphql/${d.queryId}/SearchTimeline`);u.searchParams.set('variables',JSON.stringify({...d.variables,rawQuery:'334'}));u.searchParams.set('features',JSON.stringify(d.features));const out=definitionFromHar({log:{entries:[{request:{url:String(u),method:'GET',headers:[{name:'cookie',value:'test-secret'}]},response:{status:200}}]}});assert.equal(out.queryId,d.queryId);assert.ok(!JSON.stringify(out).includes('test-secret'))});
 test('page extraction and cursor',()=>{const p=parsePage(body([tweet(start),cursor('next')]));assert.equal(p.rows.length,1);assert.equal(p.next,'next')});
 test('pagination, no challenge headers',async()=>{let n=0;const client=new SearchClient(d,{...opts,fetcher:async(u,o)=>{n++;assert.equal(o.redirect,'manual');assert.equal(u.origin,'https://x.com');assert.ok(!o.headers.Cookie.includes('cf_clearance'));assert.equal(o.headers['x-client-transaction-id'],'mock-transaction-id');const v=JSON.parse(u.searchParams.get('variables'));assert.equal(v.rawQuery,searchQuery(day));if(n===1)return response(body([tweet(start),cursor('abc')]));assert.equal(v.cursor,'abc');return response(body([tweet(start+1,'456')]))}});const r=await client.search(day);assert.equal(r.pages,2);assert.equal(r.rows.length,2);assert.equal(r.exhausted,true)});
 for(const status of [401,403,429])test(`stop on ${status}`,async()=>{let n=0;const c=new SearchClient(d,{...opts,fetcher:async()=>{n++;return response({},status)}});await assert.rejects(c.search(day),e=>e.status===status);assert.equal(n,1)});
 test('repeated cursor is incomplete',async()=>{const c=new SearchClient(d,{...opts,fetcher:async()=>response(body([cursor('same')]))});assert.equal((await c.search(day)).exhausted,false)});
-test('ranking bounds, exact text, user dedup and PNG',async()=>{const rows=parsePage(body([tweet(start-1),tweet(start),tweet(start+1),tweet(start+59999,'456'),tweet(start+60000,'789'),tweet(start+2,'789','334!')])).rows;const r=aggregate(day,rows);assert.equal(r.participants,2);assert.equal(r.validPosts,3);assert.equal(r.ranking[0].elapsedMs,1);assert.deepEqual([...await rankingPng(r)].slice(0,8),[137,80,78,71,13,10,26,10])});
+test('ranking bounds, exact text and user dedup using live ranking',()=>{const rows=parsePage(body([tweet(start-1),tweet(start),tweet(start+1),tweet(start+59999,'456'),tweet(start+60000,'789'),tweet(start+2,'789','334!')])).rows;const r=rankLive(day,rows,start,start+59999,settings({}));assert.equal(r.participants,2);assert.equal(r.validPosts,3);assert.equal(r.ranking[0].elapsedMs,1)});
 test('read retries 503 and checkpoints every successful page',async()=>{let n=0;const snapshots=[];const c=new SearchClient(d,{...opts,fetcher:async()=>{n++;if(n===1)return response({},503);return response(body(n===2?[tweet(start),cursor('next')]:[tweet(start+1,'456')]))}});const r=await c.search(day,4,{readAttempts:3,retryBaseMs:0,onPage:async x=>snapshots.push([x.pages,x.rows.length])});assert.equal(n,3);assert.deepEqual(snapshots,[[1,1],[2,2]]);assert.equal(r.exhausted,true);});
 test('403 after successful page preserves checkpoint without retry',async()=>{let n=0;let saved;const c=new SearchClient(d,{...opts,fetcher:async()=>++n===1?response(body([tweet(start),cursor('next')])):response({},403)});const r=await c.search(day,4,{readAttempts:3,retryBaseMs:0,keepPartial:true,onPage:async x=>{saved=x.pages}});assert.equal(n,2);assert.equal(saved,1);assert.equal(r.rows.length,1);assert.equal(r.exhausted,false);assert.equal(r.reason,'http-403');});
 
