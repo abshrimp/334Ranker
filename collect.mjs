@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
 import {SearchClient} from './src/search.mjs';
+import {credentialsFor,authHeaders} from './src/auth.mjs';
 import {discoverDefinition} from './src/definitions.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
@@ -19,7 +20,7 @@ const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
 let report,publisher,failed=false;
 try {
-  const publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},jstDay())?'not current JST day':null;
+  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},jstDay())?'not current JST day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,scheduled,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication:{winner:'disabled',top:'disabled'},...(publishProblem?{publicationError:publishProblem}:{})};
   await saveReport(c,report);
@@ -27,9 +28,16 @@ try {
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
   const {definition,postDefinition,postError,source}=await discoverDefinition(fetch,c.publish,c);
   console.log(`Fresh metadata: ${source.split('/').at(-1)}`);
-  const client=new SearchClient(definition,{bearer:process.env.X_WEB_BEARER,authToken:process.env.X_AUTH_TOKEN,csrfToken:process.env.X_CSRF_TOKEN});
-  publisher=c.publish&&postDefinition?new Publisher(postDefinition,client.headers,c):null;
-  if(c.publish&&!publisher){failed=true;console.warn('Publication disabled: '+postError);}
+  const client=new SearchClient(definition,credentialsFor('search'));
+  if(c.publish){
+    try{
+      if(!postDefinition)throw Error(postError||'Missing post definition');
+      publisher=new Publisher(postDefinition,authHeaders(credentialsFor('post')),c);
+    }catch(e){
+      publishProblem=e.message;c.publish=false;failed=true;
+      console.warn('Publication disabled: '+publishProblem);
+    }
+  }
   if(!historical&&Date.now()>scheduled)console.warn(`Search preparation finished ${Date.now()-scheduled} ms after planned time`);
   if(!historical)await waitUntil(scheduled);
   const searchStarted=Date.now();

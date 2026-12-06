@@ -9,7 +9,7 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 - 検索クエリは `"334" since_time:<開始時刻の秒切り捨て> -filter:retweets`。下限は既定 03:33:59.990、上限は初回検索開始時刻（含む）。ミリ秒の境界は Snowflake ID から復元してローカルで判定します。初回検索開始後に生成された投稿は除外します。
 - 本文の完全一致、リポスト除外、投稿 ID 重複除外、ユーザー ID ごとの最も近い投稿選択を行います。`abs(投稿時刻−基準時刻)` の昇順。同距離は同順位 (1, 2, 2, 4)。同順位の表示順は早い時刻、次に ID 昇順。引用対象が同率 1 位なら先頭の 1 件。
 - ページネーションが正常終了した時点の集計で 1 位を決定し、`Today's winner` と投稿 URL を含む投稿を作成。検索インデックスの遅延・検索漏れは残り、真の 1 位を保証するものではありません。
-- 同じ macOS ジョブ内で、追加のランナー起動や中間 Artifacts 転送を行わず、HTML を描画して PNG を生成し、`Today's top 30` と画像付き投稿を作成します。添付 HTML の列幅・行高・同順位・メダル・0.334 秒/334 位特別行の仕様を採用し、提供された CSS を `templates/ranking.css` に反映。Source が取得できない場合は `undefined`、アバター失敗時は元HTML同様に画像要素を残します。
+- 同じ macOS ジョブ内で、追加のランナー起動や中間 Artifacts 転送を行わず、HTML を描画して PNG を生成し、`Today's top 30` と画像付き投稿を作成します。添付 HTML の列幅・行高・同順位・メダル・0.334 秒/334 位特別行の仕様を採用し、提供された CSS を `templates/ranking.css` に反映。投稿元クライアントが SearchTimeline で取得できないため、画像は Rank / アイコン / Name / ID（@ユーザー名、取得不能時は —）/ Result [sec] の順に表示します。元の Source 列は画像から除外し、アバター失敗時は元HTML同様に画像要素を残します。
 - 検索途中で拒否されたり上限に達したりした場合、部分結果を保存しますが投稿しません。優勝者の投稿失敗後も、有効な集計があれば画像付き投稿を独立して試みます。ただし X の 401 / 403 / 429 では以後の X 投稿を停止します。公開投稿の自動再送はせず、同日・同種別の予約により重複を防ぎます。PNG の生成・保存は継続します。
 - JSON / CSV / HTML / PNG を Artifacts に保存。設定されていれば JSON / CSV / PNG を HTTPS で別サーバーへ転送します。
 
@@ -19,7 +19,7 @@ GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`�
 
 - 定義の取得・検索・ページネーション・集計・macOS 上の PNG 生成・Artifacts 保存は通常と同じ処理です。ただし過去の時間窓を指定し、予定時刻までの待機は行いません。
 - `day` に `YYYY-MM-DD` を入力すれば別の日を指定できます。空欄時の遡及日数は `TEST_DAYS_AGO`（既定1）で調整できます。対象時間窓が未終了ならエラーにして停止します。
-- `test_publish` は既定で OFF。ON にすると、本番の `PUBLISH_ENABLED` の設定とは独立して、実際に X に優勝者の引用ポストと画像付きポストを行います。初期文面は `[TEST] Today's winner` / `[TEST] Today's top 30`。接続する X アカウントは本番と同じ Secrets です。`TEST_POST_PREFIX` で接頭辞を変更できます。
+- `test_publish` は既定で OFF。ON にすると、本番の `PUBLISH_ENABLED` の設定とは独立して、実際に X に優勝者の引用ポストと画像付きポストを行います。初期文面は `[TEST] Today's winner` / `[TEST] Today's top 30`。投稿する X アカウントは本番と同じ投稿用 Secrets です（検索用とは分離）。`TEST_POST_PREFIX` で接頭辞を変更できます。
 - 投稿の ON/OFF にかかわらず、同じ受信サーバーへ `/test/results/日付` で転送し、Cloudflare D1 の `test_results` に格納します。本番結果・本番投稿予約とは分離します。受信サーバー未設定時はローカル結果を残し、転送失敗として扱います。
 - テスト投稿の予約は `test_claims` に日付・GitHub run ID（attempt を含まない）・種別で記録。同じ workflow の Re-run では再投稿せず、明示的な新規 Run workflow では同じ日付でも投稿テストが可能です。テスト結果は run ID と attempt ごとに保存します。
 - 手動復旧や単独 `finalize.mjs` は画像生成と結果転送のみで、公開投稿はしません。JSON の `mode` / `testPublishRequested` と Job Summary で実行種別を確認できます。
@@ -76,11 +76,21 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | ALLOW_MANUAL_PUBLISH | false | 手動 live 実行時にも投稿を許可 |
 | WINNER_TEXT | Today's winner | 優勝者投稿文 |
 | TOP_TEXT | Today's top {top} | ランキング投稿文 |
-| X_MEDIA_UPLOAD_URL | https://upload.twitter.com/1.1/media/upload.json | 許可された画像アップロード URL |
+| X_MEDIA_UPLOAD_URL | https://upload.x.com/i/media/upload.json | 許可された画像アップロード URL |
+| MEDIA_CHUNK_BYTES | 1048576 | APPEND の分割サイズ（バイト、最大5242880） |
 
 Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
 
-Secrets: `X_WEB_BEARER`, `X_AUTH_TOKEN`, `X_CSRF_TOKEN`, `RESULT_SERVER_TOKEN`。以前共有された認証情報は含めていません。漏洩済みセッションは無効化し、許可された新しい認証情報を使用してください。受信サーバーに X の認証情報を送信しません。
+Secrets:
+
+| Secret | 用途 |
+|---|---|
+| `X_WEB_BEARER` | 共通の Web API Bearer |
+| `X_SEARCH_AUTH_TOKEN` / `X_SEARCH_CSRF_TOKEN` | 検索用アカウントの同一セッションの認証情報 |
+| `X_POST_AUTH_TOKEN` / `X_POST_CSRF_TOKEN` | 投稿用アカウントの同一セッションの認証情報（画像アップロード含む） |
+| `RESULT_SERVER_TOKEN` | 受信サーバー認証 |
+
+旧 `X_AUTH_TOKEN` / `X_CSRF_TOKEN` は検索専用の互換設定です。新しい検索用の2項目が両方未設定の場合に限り使用します。投稿用は必ず明示的に設定し、同一アカウントで運用する場合も同じ値を投稿用 Secrets に登録してください。投稿設定が不足・不正な場合、検索・集計・転送は継続しますが、投稿は停止し実行失敗として記録します。投稿拒否やレート制限を受けても他方のアカウントで再試行しません。以前共有された認証情報は含めていません。漏洩済みセッションは無効化し、許可された新しい認証情報を使用してください。受信サーバーに X の認証情報を送信しません。
 
 ## ローカル
 
@@ -222,7 +232,7 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 
 ## 制約と検証
 
-検索・投稿・画像アップロードは実際の X との通信未検証。提供 HAR には CreateTweet のリクエストとメディア metadata の通信はありますが、画像バイナリのアップロード通信そのものがありません。そのため画像 upload は暫定的な multipart 実装です。リンクを含む投稿が引用表示されるかも未検証です。HTTP 拒否時は停止します。公開 HTML の初期状態にログイン固有の Feature 値がない場合は取得に失敗する可能性があります。GitHub の実行遅延、検索反映遅延、検索漏れ、取得上限に留意してください。
+検索・投稿・画像アップロードは実際の X との通信未検証。提供 HAR には CreateTweet のリクエストとメディア metadata の通信はありますが、画像バイナリのアップロード通信そのものがありません。追加提供された画像アップロード通信に基づき INIT (202 JSON) → APPEND (204、本文なし) → FINALIZE (201 JSON、original_md5) に変更しました。提供された通信は JPEG のため PNG での実通信、複数セグメントの実通信は未検証です。リンクを含む投稿が引用表示されるかも未検証です。HTTP 拒否時は停止します。公開 HTML の初期状態にログイン固有の Feature 値がない場合は取得に失敗する可能性があります。GitHub の実行遅延、検索反映遅延、検索漏れ、取得上限に留意してください。
 
 
 ## 検証結果

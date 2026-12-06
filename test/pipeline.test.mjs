@@ -27,3 +27,14 @@ test('media failure leaves no public post claim, still delivers',()=>withDir(asy
 test('delivery failure leaves local report and finalization marker',()=>withDir(async c=>{const report=sample();c.publish=false;const res=await finalize(report,c,{today:day,renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async()=>{throw Error('receiver unavailable')}});assert.equal(res.failed,true);const saved=JSON.parse(await fs.readFile(path.join(c.output,day+'.json')));assert.equal(saved.delivery.state,'failed');assert.ok(saved.finalizationFinishedAt);}));
 test('existing top claim state prevents another mutation',()=>withDir(async c=>{for(const state of ['reserved','posted','review_required']){const report=sample();report.publication.top={state};assert.equal(canPublishTop(c,report,day),false);}}));
 test('temporary media failure retries upload, never public post creation',()=>withDir(async c=>{const report=sample();let upload=0,post=0;const res=await finalize(report,c,{today:day,wait:async()=>{},renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),claimFn:async()=>true,publisher:{upload:async()=>{if(++upload<3)throw Object.assign(Error('temporary'),{status:503});return '3'},post:async()=>{post++;throw Object.assign(Error('uncertain'),{status:503})}},deliverFn:async()=>{}});assert.equal(upload,3);assert.equal(post,1);assert.equal(res.failed,true);assert.equal(report.publication.top.state,'review_required');}));
+
+test('ranking renders Name, ID and Result in order without Source',async()=>{
+ const {rankingHtml}=await import('../src/render.mjs');
+ const report=sample();Object.assign(report.ranking[0],{displayName:'<sample>',username:'example_123',source:'Twitter for iPhone'});
+ const html=await rankingHtml(report,settings({}),{avatars:false});
+ assert.match(html,/>Name<\/td><td[^>]*>ID<\/td><td[^>]*>Result \[sec\]<\/td>/);
+ assert.match(html,/class="s5 name">&lt;sample&gt;<\/td><td class="s5 user-id">@example_123<\/td><td class="s5 s8 time">0\.000<\/td>/);
+ assert.doesNotMatch(html,/Twitter for iPhone|>Source<\/td>/);
+ report.ranking[0].username=null;
+ assert.match(await rankingHtml(report,settings({}),{avatars:false}),/class="s5 user-id">—<\/td>/);
+});

@@ -1,3 +1,4 @@
+import {authHeaders} from './auth.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 import {windowFor,graphqlRows} from './collector.mjs';
 export function searchQuery(day){const {start,end}=windowFor(day);return `"334" since_time:${start/1000} until_time:${end/1000} -filter:retweets`;}
@@ -36,9 +37,7 @@ export class SearchError extends Error{
 export class SearchClient{
  constructor(definition,{bearer,authToken,csrfToken,fetcher=fetch}={}){
   this.d=validateDefinition(definition);this.fetcher=fetcher;
-  if(!bearer||!authToken||!csrfToken)throw Error('Missing authorized credentials');
-  if(!/^[\w.%~-]+$/.test(authToken)||!/^[\w.%~-]+$/.test(csrfToken)||/[\r\n]/.test(bearer))throw Error('Invalid credentials format');
-  this.headers={Authorization:`Bearer ${bearer}`,Cookie:`auth_token=${authToken}; ct0=${csrfToken}`,'x-csrf-token':csrfToken,Accept:'application/json'};
+  this.headers=authHeaders({bearer,authToken,csrfToken});
  }
  async page(query,cursor,options={}){
   const variables={...this.d.variables,rawQuery:query,count:options.count??20,product:'Latest'};delete variables.cursor;if(cursor)variables.cursor=cursor;
