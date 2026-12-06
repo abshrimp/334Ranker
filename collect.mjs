@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
 import {SearchClient} from './src/search.mjs';
 import {credentialsFor,authHeaders} from './src/auth.mjs';
-import {discoverDefinition} from './src/definitions.mjs';
+import {discoverBrowserDefinition} from './src/definitions.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
@@ -26,7 +26,7 @@ try {
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
-  const {definition,postDefinition,postError,source}=await discoverDefinition(fetch,c.publish,c);
+  const {definition,postDefinition,postError,source}=await discoverBrowserDefinition(fetch,c.publish,c);
   console.log(`Fresh metadata: ${source.split('/').at(-1)}`);
   const client=new SearchClient(definition,credentialsFor('search'));
   if(c.publish){

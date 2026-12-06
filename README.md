@@ -5,7 +5,7 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 ## 実行フロー
 
 - GitHub Actions の cron は `0 18 * * *` (03:00 JST)。単一の macOS 26 (Apple Silicon) ジョブで環境準備を行い、検索予定の `PREPARE_BEFORE_MS` 前 (既定03:33:30 JST) に定義取得を開始し、検索直前に `TARGET_TIME + SEARCH_WAIT_MS` (既定 03:34:10.000) まで待機。起動・準備が遅れた場合は即時に開始して遅延をログに残します。GitHub のスケジュールには遅延があり、正確な起動・実行時刻は保証されません。
-- Query ID と Feature 値は毎回公開 HTML と現在の main.js から静的解析します。必要な定義が足りない場合は停止します。
+- Query ID と Feature 値は毎回、Playwright の新規・未ログイン Chrome コンテキストで公開ページを通常読み込みし、document.scripts と初期 Feature 状態（必要に応じて inline literal）を読み取り、現在の公開 main.js を Node.js で静的解析します。認証情報はブラウザ子プロセスに渡しません。アクセス拒否・チャレンジ・定義不足時は停止し、別手段への自動切替は行いません。必要な定義が足りない場合は停止します。
 - 検索クエリは `"334" since_time:<開始時刻の秒切り捨て> -filter:retweets`。下限は既定 03:33:59.990、上限は初回検索開始時刻（含む）。ミリ秒の境界は Snowflake ID から復元してローカルで判定します。初回検索開始後に生成された投稿は除外します。
 - 本文の完全一致、リポスト除外、投稿 ID 重複除外、ユーザー ID ごとの最も近い投稿選択を行います。`abs(投稿時刻−基準時刻)` の昇順。同距離は同順位 (1, 2, 2, 4)。同順位の表示順は早い時刻、次に ID 昇順。引用対象が同率 1 位なら先頭の 1 件。
 - ページネーションが正常終了した時点の集計で 1 位を決定し、`Today's winner` と投稿 URL を含む投稿を作成。検索インデックスの遅延・検索漏れは残り、真の 1 位を保証するものではありません。
@@ -47,6 +47,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | SEARCH_START_OFFSET_MS | -10 | 検索対象の開始オフセット |
 | SEARCH_WAIT_MS | 10000 | 検索開始までの待機オフセット |
 | PREPARE_BEFORE_MS | 40000 | 検索開始の何 ms 前に最新定義を取得するか |
+| METADATA_TIMEOUT_MS | 20000 | 公開ページの読み込み・定義待機それぞれの上限 (ms) |
 | KEYWORD | 334 | 完全一致する本文 |
 | TOP_N | 30 | 画像の上位順位数（同順位を含む） |
 | SPECIAL_RESULT_MS | 334 | 特別掲載の時刻差（符号付き） |
@@ -94,9 +95,9 @@ Secrets:
 
 ## ローカル
 
-Node.js 22 以上。集計は Node.js 標準機能のみ。画像生成には別途 Python / Playwright が必要。`npm test`。`node collect.mjs YYYY-MM-DD`。現在時刻以前の対象日を指定したときは、当日の検索予定時刻を上限に検索します。過去日の live 投稿は無効です。test の明示的な投稿許可時に限り過去日の投稿テストができます。
+Node.js 22 以上。集計は Node.js 標準機能のみ。公開定義取得と画像生成には別途 Python / Playwright / Chrome が必要。`npm test`。`node collect.mjs YYYY-MM-DD`。現在時刻以前の対象日を指定したときは、当日の検索予定時刻を上限に検索します。過去日の live 投稿は無効です。test の明示的な投稿許可時に限り過去日の投稿テストができます。
 
-HTML・PNG の単独生成（Python 3 / Playwright は画像生成専用。X のアクセスには使用しません）:
+HTML・PNG の単独生成（Python 3 / Playwright）:
 
 ```sh
 python3 -m pip install -r requirements-render.txt
@@ -237,7 +238,7 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 
 ## 検証結果
 
-- Node.js のテスト 57 件合格（定義取得、境界判定、途中保存、再試行、アクセス拒否時の停止、投稿の独立性、レンダリング障害、転送処理）。
+- Node.js のテスト (`npm test`)（定義取得、境界判定、途中保存、再試行、アクセス拒否時の停止、投稿の独立性、レンダリング障害、転送処理）。
 - Worker API の互換性、本番・テストの8テーブル分離、競合予約、R2/D1障害、再送を Node.js の SQLite 実体と R2 モックで検証（Cloudflare ランタイム自体は未検証）。
 - Linux の Chromium で 1767 × 2787 px のサンプル画像生成に成功。
 - macOS ランナー・Apple Color Emoji の実描画、GitHub Actions 実行、実際の X 検索と投稿は未検証。

@@ -1,6 +1,7 @@
+import {browserPage} from './browser-metadata.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 // Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
-// Read public resources only; never send session credentials or execute downloaded JS.
+// Read public resources only; do not evaluate downloaded source as Node.js code.
 const MAX = 20_000_000;
 const mainPattern = /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9_-]+\.js$/;
 const safeKey = k => typeof k === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k) && !['__proto__','constructor','prototype'].includes(k);
@@ -15,13 +16,20 @@ export function parseLiteral(s){
 }
 export function readPage(html){
  check(typeof html==='string'&&html.length<=MAX,'invalid HTML size');
- const urls=new Set(), flags=Object.create(null);let state=null;
+ const urls=new Set();let state=null;
  for(const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){
   const src=/\bsrc\s*=\s*(["'])(.*?)\1/i.exec(m[1])?.[2];if(src){if(mainPattern.test(src))urls.add(src);continue;}
   const a=/\bwindow\.__INITIAL_STATE__\s*=\s*(?=\{)/.exec(m[2]);if(!a)continue;
   check(state===null,'multiple initial states');state=parseLiteral(m[2].slice(a.index+a[0].length));
  }
- check(urls.size===1,'cannot identify a unique current main.js');check(state?.featureSwitch,'featureSwitch missing from public page');
+ return readSnapshot({scripts:[...urls],featureSwitch:state?.featureSwitch});
+}
+export function readSnapshot(snapshot){
+ if(typeof snapshot?.html==='string')return readPage(snapshot.html);
+ const urls=new Set((Array.isArray(snapshot?.scripts)?snapshot.scripts:[]).filter(u=>typeof u==='string'&&mainPattern.test(u)));
+ check(urls.size===1,'cannot identify a unique current main.js (candidates: '+urls.size+')');
+ check(snapshot?.featureSwitch,'featureSwitch missing from public page');
+ const flags=Object.create(null), state=snapshot;
  // Same precedence as Tweet Cleaner. The public state may differ from logged-in state.
  for(const config of [state.featureSwitch.defaultConfig,state.featureSwitch.user?.config,state.featureSwitch.debug]){
   if(!config||typeof config!=='object')continue;
@@ -44,10 +52,14 @@ async function publicText(url,fetcher){
 }
 export async function discoverDefinition(fetcher=fetch,includePost=false,options={}){
  const read=url=>retry(()=>publicText(url,fetcher),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs});
- const page=readPage(await read('https://x.com/'));
+ const page=options.pageLoader?readSnapshot(await options.pageLoader(options)):readPage(await read('https://x.com/'));
  const js=await read(page.mainUrl);
  const d=extractDefinition(js,page.flags);
  let postDefinition=null,postError=null;
  if(includePost){try{postDefinition=extractDefinition(js,page.flags,"CreateTweet");}catch(e){postError=e.message;}}
  return {definition:d,postDefinition,postError,source:page.mainUrl};
+}
+
+export function discoverBrowserDefinition(fetcher=fetch,includePost=false,options={}){
+ return discoverDefinition(fetcher,includePost,{...options,pageLoader:options.pageLoader??browserPage});
 }
