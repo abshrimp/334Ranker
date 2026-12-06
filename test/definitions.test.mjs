@@ -56,3 +56,12 @@ test('missing search credentials do not launch browser or fall back to post acco
  await assert.rejects(browserPage({authEnv:{X_WEB_BEARER:'mock',X_POST_AUTH_TOKEN:'post-auth',X_POST_CSRF_TOKEN:'post-csrf'}},async()=>{called=true;}),/Missing search credentials/);
  assert.equal(called,false);
 });
+
+test('known Made on X feature defaults to false only when live value is absent',()=>{
+ const key='responsive_web_made_on_x_label_enabled';
+ const js=def(id,['flag_a',key]);
+ assert.deepEqual(extractDefinition(js,{flag_a:true}).features,{flag_a:true,[key]:false});
+ assert.deepEqual(extractDefinition(js,{flag_a:true,[key]:true}).features,{flag_a:true,[key]:true});
+ assert.deepEqual(extractDefinition(js,{flag_a:false,[key]:false}).features,{flag_a:false,[key]:false});
+ assert.throws(()=>extractDefinition(def(id,[key,'unknown_feature']),{}),/missing feature flags: unknown_feature/);
+});

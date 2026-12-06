@@ -3,6 +3,9 @@ import {retry,retryAfterMs} from './retry.mjs';
 // Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
 // Read authorized page metadata and public CDN assets; never evaluate downloaded source as Node.js code.
 const MAX = 20_000_000;
+// Same narrowly scoped compatibility default as Tweet Cleaner src/static.mjs.
+// Live boolean values always take precedence; unknown flags remain errors.
+const FEATURE_FALLBACKS=Object.freeze({responsive_web_made_on_x_label_enabled:false});
 const mainPattern = /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9_-]+\.js$/;
 const safeKey = k => typeof k === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k) && !['__proto__','constructor','prototype'].includes(k);
 function check(ok,message){if(!ok)throw Error(message);}
@@ -49,9 +52,12 @@ export function extractDefinition(js,flags,operation="SearchTimeline"){
  const defs=new Map();
  for(const m of js.matchAll(re)){const id=m[1]??m[4],name=m[2]??m[3];if(name!==operation)continue;check(/^[A-Za-z0-9_-]{20,64}$/.test(id),'invalid query ID');const d=parseLiteral(js.slice(m.index,m.index+40000));const meta=d.metadata;check(d.queryId===id&&d.operationName===name&&d.operationType===(operation==='CreateTweet'?'mutation':'query'),'unexpected operation');check(Array.isArray(meta?.featureSwitches)&&Array.isArray(meta?.fieldToggles),'missing operation metadata');check([...meta.featureSwitches,...meta.fieldToggles].every(safeKey),'invalid metadata key');const sig=JSON.stringify([id,[...new Set(meta.featureSwitches)].sort(),[...new Set(meta.fieldToggles)].sort()]);defs.set(sig,{id,keys:[...new Set(meta.featureSwitches)],toggles:[...new Set(meta.fieldToggles)]});}
  check(defs.size===1,operation+' definition missing or ambiguous');const {id,keys,toggles}=[...defs.values()][0];check(keys.length,'missing feature keys');
- // No stale values, no guessing, no account-specific flags synthesized.
- const missing=keys.filter(k=>!Object.hasOwn(flags,k)||typeof flags[k]!=='boolean');check(!missing.length,'missing feature flags: '+missing.join(', '));check(!toggles.length,'unverified '+operation+' field toggles: '+toggles.join(', '));
- return {operation,queryId:id,features:Object.fromEntries(keys.map(k=>[k,flags[k]])),variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:false,withQuickPromoteEligibilityTweetFields:false}};
+ // Only the documented compatibility default is permitted for an absent value.
+ const live=k=>Object.hasOwn(flags,k)&&typeof flags[k]==='boolean';
+ const missing=keys.filter(k=>!live(k)&&!Object.hasOwn(FEATURE_FALLBACKS,k));check(!missing.length,'missing feature flags: '+missing.join(', '));check(!toggles.length,'unverified '+operation+' field toggles: '+toggles.join(', '));
+ const fallbackKeys=keys.filter(k=>!live(k));
+ if(fallbackKeys.length)console.warn(operation+' feature compatibility defaults: '+fallbackKeys.join(', '));
+ return {operation,queryId:id,features:Object.fromEntries(keys.map(k=>[k,live(k)?flags[k]:FEATURE_FALLBACKS[k]])),variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:false,withQuickPromoteEligibilityTweetFields:false}};
 }
 async function publicText(url,fetcher){
  const res=await fetcher(url,{credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
