@@ -4,6 +4,7 @@ import {windowFor,graphqlRows} from './collector.mjs';
 export function searchQuery(day){const {start,end}=windowFor(day);return `"334" since_time:${start/1000} until_time:${end/1000} -filter:retweets`;}
 export function validateDefinition(d){
  if(d?.operation!=='SearchTimeline'||!/^[-_A-Za-z0-9]{10,100}$/.test(d.queryId)||!d.features||Object.keys(d.features).length===0||Object.values(d.features).some(v=>typeof v!=='boolean'))throw Error('Invalid SearchTimeline definition');
+ if(d.fieldToggles!==undefined&&(!d.fieldToggles||typeof d.fieldToggles!=='object'||Array.isArray(d.fieldToggles)||Object.entries(d.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid SearchTimeline field toggles');
  return d;
 }
 export function definitionFromHar(har){
@@ -42,6 +43,7 @@ export class SearchClient{
  async page(query,cursor,options={}){
   const variables={...this.d.variables,rawQuery:query,count:options.count??20,product:'Latest'};delete variables.cursor;if(cursor)variables.cursor=cursor;
   const u=new URL(`https://x.com/i/api/graphql/${this.d.queryId}/SearchTimeline`);u.searchParams.set('variables',JSON.stringify(variables));u.searchParams.set('features',JSON.stringify(this.d.features));
+  if(Object.keys(this.d.fieldToggles??{}).length)u.searchParams.set('fieldToggles',JSON.stringify(this.d.fieldToggles));
   const r=await this.fetcher(u,{method:'GET',headers:this.headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
   if(!r.ok)throw new SearchError(r.status,r.headers.get('retry-after'));
   if(!(r.headers.get('content-type')??'').includes('application/json'))throw Error('Unexpected response type; stopped');

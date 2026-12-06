@@ -87,3 +87,19 @@ test('no fallback or retry on denial, unknown toggles, ambiguous IDs, or login f
  }
  let calls=0;await assert.rejects(discoverBrowserDefinition(async()=>{calls++;return new Response(def());},false,{...fallbackOpts,pageLoader:async()=>{throw Error('Authenticated metadata HTTP 403; stopped');}}),/403/);assert.equal(calls,0);
 });
+
+test('observed SearchTimeline field toggles resolve to false and are sent in GET parameters',async()=>{
+ const keys=["withPayments","withDmBlocks","withAuxiliaryUserLabels","withArticleRichContentState","withArticlePlainText","withArticleSummaryText","withArticleVoiceOver","withGrokAnalyze","withDisallowedReplyControls"];
+ const d=extractDefinition(def(id,['flag_a'],keys),{flag_a:true});
+ const expected=Object.fromEntries(keys.map(k=>[k,false]));
+ assert.deepEqual(d.fieldToggles,expected);
+ const {SearchClient}=await import('../src/search.mjs');
+ const client=new SearchClient(d,{bearer:'mock',authToken:'mock',csrfToken:'mock',fetcher:async(u,o)=>{
+  assert.equal(o.method,'GET');assert.deepEqual(JSON.parse(u.searchParams.get('fieldToggles')),expected);
+  return new Response(JSON.stringify({data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[]}}}}}),{headers:{'content-type':'application/json'}});
+ }});
+ await client.page('334',null);
+ assert.throws(()=>extractDefinition(def(id,['flag_a'],[...keys,'unknown_toggle']),{flag_a:true}),/unknown_toggle/);
+ assert.throws(()=>extractDefinition(def(id,['flag_a'],keys).replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"'),{flag_a:true},'CreateTweet'),/field toggles/);
+ assert.throws(()=>new SearchClient({...d,fieldToggles:{withPayments:'false'}},{bearer:'mock',authToken:'mock',csrfToken:'mock'}),/field toggles/);
+});
