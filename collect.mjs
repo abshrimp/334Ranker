@@ -7,7 +7,7 @@ import {discoverBrowserDefinition,compareHarDefinition} from './src/definitions.
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
-import {saveReport,publishOnce} from './src/report.mjs';
+import {saveReport,publishOnce,winnerPostUrl} from './src/report.mjs';
 import {finalize} from './src/finalize.mjs';
 import {selectRun,isolateTest,publicationText,publicationDateAllowed} from './src/run-mode.mjs';
 
@@ -58,7 +58,7 @@ try {
   if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(publisher&&result.exhausted&&report.ranking.length){
     const winner=report.ranking[0];
-    if(!await publishOnce(c,report,'winner',()=>publisher.post(publicationText(c,`${c.winnerText}\nhttps://x.com/i/web/status/${winner.id}`))))failed=true;
+    if(!await publishOnce(c,report,'winner',()=>publisher.post(publicationText(c,`${c.winnerText}\n${winnerPostUrl(winner)}`))))failed=true;
   }
   console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {settings} from '../src/settings.mjs';
 import {finalize} from '../src/finalize.mjs';
-import {canPublishTop,publishOnce} from '../src/report.mjs';
+import {canPublishTop,publishOnce,winnerPostUrl} from '../src/report.mjs';
 const day='2026-12-07';
 const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0,distanceMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
 async function withDir(fn){const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-'));try{await fn({...settings({}),output,publish:true,receiver:'https://example.test',token:'mock'});}finally{await fs.rm(output,{recursive:true,force:true});}}
@@ -37,4 +37,12 @@ test('ranking renders Name, ID and Result in order without Source',async()=>{
  assert.doesNotMatch(html,/Twitter for iPhone|>Source<\/td>/);
  report.ranking[0].username=null;
  assert.match(await rankingHtml(report,settings({}),{avatars:false}),/class="s5 user-id">—<\/td>/);
+});
+
+test('winner links use the screen name and safely fall back when unavailable',()=>{
+ const id='2129283384065352153';
+ assert.equal(winnerPostUrl({username:'example_123',id}),`https://x.com/example_123/status/${id}`);
+ assert.equal(winnerPostUrl({username:null,id}),`https://x.com/i/web/status/${id}`);
+ assert.equal(winnerPostUrl({username:'invalid/name',id}),`https://x.com/i/web/status/${id}`);
+ assert.throws(()=>winnerPostUrl({username:'example_123',id:'not-an-id'}),/Invalid winner post ID/);
 });
