@@ -28,7 +28,7 @@ test('first-page failures expose bounded diagnostics without leaking response me
  for(const [res,expected] of [
   [response({},403),{kind:'http-error',httpStatus:403}],
   [response({},429),{kind:'http-error',httpStatus:429}],
-  [response({errors:[{code:123,message:'private data'}]}),{kind:'graphql-error',httpStatus:200,graphqlCodes:[123]}],
+  [response({errors:[{code:123,message:'private data'}]}),{kind:'graphql-error',httpStatus:200,graphqlErrorCount:1,graphqlCodes:[123],graphqlCategories:['unclassified'],hasData:false}],
   [response({data:{}}),{kind:'missing-timeline',httpStatus:200}],
   [new Response('<html>private data</html>',{headers:{'content-type':'text/html'}}),{kind:'non-json-response',httpStatus:200}],
   [new Response('invalid private data',{headers:{'content-type':'application/json'}}),{kind:'invalid-json',httpStatus:200}]
@@ -37,4 +37,12 @@ test('first-page failures expose bounded diagnostics without leaking response me
   const r=await c.search(day,4,{readAttempts:3,retryBaseMs:0,keepPartial:true});
   assert.equal(n,1);assert.equal(r.pages,0);assert.equal(r.exhausted,false);assert.deepEqual(r.diagnostic,expected);assert.ok(!JSON.stringify(r).includes('private data'));
  }
+});
+
+test('GraphQL errors without numeric codes are safely classified and never retried',async()=>{
+ const payload={data:{private:'private data'},errors:[{message:'Feature validation failed: private data',extensions:{code:'GRAPHQL_VALIDATION_FAILED'}},{message:'Too many requests: private data',extensions:{code:'88'}},{message:'private data',extensions:{classification:'FORBIDDEN'}},{message:'private data',extensions:{code:'PRIVATE_DATA'}}]};
+ let n=0;const c=new SearchClient(d,{...opts,fetcher:async()=>{n++;return response(payload)}});
+ const r=await c.search(day,4,{readAttempts:3,retryBaseMs:0,keepPartial:true});
+ assert.equal(n,1);assert.equal(r.exhausted,false);assert.equal(r.pages,0);assert.deepEqual(r.diagnostic,{kind:'graphql-error',httpStatus:200,graphqlErrorCount:4,graphqlCodes:[88],graphqlCategories:['feature-validation','query-validation','rate-limit','access-denied','unclassified'],hasData:true});
+ assert.ok(!JSON.stringify(r).toLowerCase().includes('private'));
 });
