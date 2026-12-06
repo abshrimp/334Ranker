@@ -1,0 +1,66 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {settings} from '../src/settings.mjs';
+import {selectRun,isolateTest} from '../src/run-mode.mjs';
+const c=settings({}), now=Date.parse('2026-12-07T02:00:00+09:00');
+test('02:00 JST test defaults to previous JST day and skips both waits',()=>{
+ const r=selectRun(c,[],{RUN_MODE:'test'},now);
+ assert.equal(r.day,'2026-12-06');assert.equal(r.replay,true);
+ assert.equal(r.target,Date.parse('2026-12-06T03:34:00.000+09:00'));
+ assert.equal(r.scheduled,Date.parse('2026-12-06T03:34:10.000+09:00'));
+});
+test('explicit date and environment offset, including year rollover',()=>{
+ assert.equal(selectRun(c,['--test','2026-12-05'],{},now).day,'2026-12-05');
+ assert.equal(selectRun(c,['--test'],{TEST_DAYS_AGO:'2'},now).day,'2026-12-05');
+ assert.equal(selectRun(c,['--test'],{},Date.parse('2027-01-01T02:00:00+09:00')).day,'2026-12-31');
+});
+test('test today after target is a fixed replay; unfinished window is rejected',()=>{
+ assert.throws(()=>selectRun(c,['--test','2026-12-07'],{},now),/has not ended/);
+ assert.equal(selectRun(c,['--test','2026-12-07'],{},Date.parse('2026-12-07T03:34:10+09:00')).replay,true);
+});
+test('test defaults to no posting but keeps receiver configuration',()=>{
+ const conf=settings({PUBLISH_ENABLED:'true',RESULT_SERVER_URL:'https://example.test',RESULT_SERVER_TOKEN:'test'});
+ isolateTest(conf,'test');assert.equal(conf.publish,false);assert.equal(conf.receiver,'https://example.test');assert.equal(conf.token,'test');
+});
+test('scheduled live stays on current JST date, with normal waiting and settings',()=>{
+ const conf=settings({PUBLISH_ENABLED:'true',RESULT_SERVER_URL:'https://example.test'});
+ const r=selectRun(conf,[],{RUN_MODE:'live'},now);assert.equal(r.day,'2026-12-07');assert.equal(r.replay,false);
+ isolateTest(conf,r.mode);assert.equal(conf.publish,true);assert.equal(conf.receiver,'https://example.test');
+});
+test('finalization of test report delivers but does not publish without opt-in',async()=>{
+ const {finalize}=await import('../src/finalize.mjs');
+ const fs=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-mode-'));
+ try{
+  const conf={...settings({PUBLISH_ENABLED:'true',RESULT_SERVER_URL:'https://example.test',RESULT_SERVER_TOKEN:'test'}),output:dir};
+  const report={mode:'test',day:'2026-12-07',ranking:[{id:'1',rank:1,userId:'1'}],paginationExhausted:true,runId:'test'};
+  let calls=0;
+  const result=await finalize(report,conf,{today:report.day,renderFn:async()=>({data:Buffer.from('png'),png:'mock.png'}),makePublisher:async()=>{calls++;throw Error('unexpected publisher')},deliverFn:async(conf,report)=>{assert.equal(conf.mode,'test');assert.equal(report.mode,'test');calls++;}});
+  assert.equal(result.failed,false);assert.equal(calls,1);assert.equal(report.delivery.state,'stored');assert.equal(report.publication.top,'disabled');
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('test opt-in independent of live switch and not re-enabled after suppression',()=>{
+ const conf=settings({TEST_PUBLISH_ENABLED:'true',PUBLISH_ENABLED:'false'});
+ isolateTest(conf,'test',{initial:true});assert.equal(conf.publish,true);
+ conf.publish=false;isolateTest(conf,'test');assert.equal(conf.publish,false);
+});
+test('test opt-in permits historical image post and isolates claim scope',async()=>{
+ const {finalize}=await import('../src/finalize.mjs');
+ const fs=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
+ const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-post-'));
+ try{
+  const conf=isolateTest({...settings({TEST_PUBLISH_ENABLED:'true',RESULT_SERVER_URL:'https://example.test',RESULT_SERVER_TOKEN:'test'}),output},'test',{initial:true});
+  const report={mode:'test',day:'2026-12-06',ranking:[{id:'1',rank:1,userId:'1'}],paginationExhausted:true,runId:'test-1',claimScope:'github-123',testPublishRequested:true,publication:{winner:'disabled',top:'disabled'}};
+  let posts=0,deliveries=0;
+  const result=await finalize(report,conf,{today:'2026-12-07',renderFn:async()=>({data:Buffer.from('png'),png:'mock.png'}),publisher:{upload:async()=> '5',post:async(text,id)=>{assert.equal(text,"[TEST] Today's top 30");assert.equal(id,'5');posts++;return '6'}},claimFn:async(c)=>{assert.equal(c.mode,'test');assert.equal(c.claimScope,'github-123');return true},deliverFn:async()=>{deliveries++;}});
+  assert.equal(result.failed,false);assert.equal(posts,1);assert.equal(deliveries,1);
+  report.testPublishRequested=false;report.publication.top='disabled';
+  await finalize(report,conf,{today:'2026-12-07',renderFn:async()=>({data:Buffer.from('png'),png:'mock.png'}),makePublisher:async()=>assert.fail('must not publish'),deliverFn:async()=>{}});
+ }finally{await fs.rm(output,{recursive:true,force:true});}
+});
+test('test without receiver records failure but still renders',async()=>{
+ const {finalize}=await import('../src/finalize.mjs');const fs=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
+ const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-delivery-'));
+ try{const report={mode:'test',day:'2026-12-06',ranking:[],paginationExhausted:true,runId:'test'};const result=await finalize(report,{...settings({}),output},{renderFn:async()=>({data:Buffer.from('png'),png:'mock.png'})});assert.equal(result.failed,true);assert.equal(report.delivery.state,'failed');assert.equal(report.render.state,'ready');}finally{await fs.rm(output,{recursive:true,force:true});}
+});

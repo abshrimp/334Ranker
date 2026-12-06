@@ -1,0 +1,63 @@
+import {retry,retryAfterMs} from './retry.mjs';
+import {windowFor,graphqlRows} from './collector.mjs';
+export function searchQuery(day){const {start,end}=windowFor(day);return `"334" since_time:${start/1000} until_time:${end/1000} -filter:retweets`;}
+export function validateDefinition(d){
+ if(d?.operation!=='SearchTimeline'||!/^[-_A-Za-z0-9]{10,100}$/.test(d.queryId)||!d.features||Object.keys(d.features).length===0||Object.values(d.features).some(v=>typeof v!=='boolean'))throw Error('Invalid SearchTimeline definition');
+ return d;
+}
+export function definitionFromHar(har){
+ const defs=[];
+ for(const e of har?.log?.entries??[]){let u;try{u=new URL(e.request.url)}catch{continue}
+  const match=u.pathname.match(/^\/i\/api\/graphql\/([-_A-Za-z0-9]+)\/SearchTimeline$/);
+  if(u.origin!=='https://x.com'||!match||e.request.method!=='GET'||e.response.status!==200)continue;
+  const v=JSON.parse(u.searchParams.get('variables'));const features=JSON.parse(u.searchParams.get('features'));
+  if(v.product!=='Latest')continue;
+  // Export only known non-secret operation parameters, never headers or cookies.
+  defs.push(validateDefinition({operation:'SearchTimeline',queryId:match[1],variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:v.withGrokTranslatedBio??false,withQuickPromoteEligibilityTweetFields:v.withQuickPromoteEligibilityTweetFields??false},features}));
+ }
+ if(!defs.length)throw Error('No successful Latest SearchTimeline request in HAR');return defs.at(-1);
+}
+export function parsePage(body){
+ const rows=graphqlRows(body), instructions=body.data.search_by_raw_query.search_timeline.timeline.instructions;
+ const bottoms=[];let terminated=false;
+ function cursor(c){if(c?.cursorType==='Bottom'&&typeof c.value==='string'&&c.value)bottoms.push(c.value);}
+ for(const ins of instructions){
+  if(ins.type==='TimelineAddEntries')for(const e of ins.entries??[])cursor(e.content);
+  if(ins.type==='TimelineReplaceEntry')cursor(ins.entry?.content);
+  if(ins.type==='TimelineTerminateTimeline'&&ins.direction==='Bottom')terminated=true;
+ }
+ return {rows,next:terminated?null:bottoms.at(-1)??null};
+}
+export class SearchError extends Error{
+ constructor(status,retryAfter){super(`Search HTTP ${status}${retryAfter?' (retry-after: '+retryAfter+')':''}; stopped`);this.status=status;this.retryAfter=retryAfterMs(retryAfter);}
+}
+// Only for explicitly authorized direct HTTP access. No challenge cookie replay,
+// telemetry imitation, transaction ID synthesis, fingerprint spoofing. Access denials and rate limits are never retried.
+export class SearchClient{
+ constructor(definition,{bearer,authToken,csrfToken,fetcher=fetch}={}){
+  this.d=validateDefinition(definition);this.fetcher=fetcher;
+  if(!bearer||!authToken||!csrfToken)throw Error('Missing authorized credentials');
+  if(!/^[\w.%~-]+$/.test(authToken)||!/^[\w.%~-]+$/.test(csrfToken)||/[\r\n]/.test(bearer))throw Error('Invalid credentials format');
+  this.headers={Authorization:`Bearer ${bearer}`,Cookie:`auth_token=${authToken}; ct0=${csrfToken}`,'x-csrf-token':csrfToken,Accept:'application/json'};
+ }
+ async page(query,cursor,options={}){
+  const variables={...this.d.variables,rawQuery:query,count:options.count??20,product:'Latest'};delete variables.cursor;if(cursor)variables.cursor=cursor;
+  const u=new URL(`https://x.com/i/api/graphql/${this.d.queryId}/SearchTimeline`);u.searchParams.set('variables',JSON.stringify(variables));u.searchParams.set('features',JSON.stringify(this.d.features));
+  const r=await this.fetcher(u,{method:'GET',headers:this.headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
+  if(!r.ok)throw new SearchError(r.status,r.headers.get('retry-after'));
+  if(!(r.headers.get('content-type')??'').includes('application/json'))throw Error('Unexpected response type; stopped');
+  return parsePage(await r.json());
+ }
+ async search(day,maxPages=30,options={}){
+  if(!Number.isInteger(maxPages)||maxPages<1||maxPages>50)throw Error('MAX_PAGES must be 1–50');
+  const query=options.query??searchQuery(day),rows=[],seen=new Set();let cursor=null;
+  for(let i=0;i<maxPages;i++){
+   let p;try{p=await retry(()=>this.page(query,cursor,options),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs})}catch(e){if(!options.keepPartial)throw e;return {rows,pages:i,exhausted:false,reason:e.status?`http-${e.status}`:"request-failed"}}rows.push(...p.rows);
+   if(options.onPage)await options.onPage({rows,pages:i+1,exhausted:false,reason:'in-progress'});
+   if(!p.next)return {rows,pages:i+1,exhausted:true};
+   if(seen.has(p.next))return {rows,pages:i+1,exhausted:false,reason:'repeated-cursor'};
+   seen.add(p.next);cursor=p.next;
+  }
+  return {rows,pages:maxPages,exhausted:false,reason:'page-cap'};
+ }
+}

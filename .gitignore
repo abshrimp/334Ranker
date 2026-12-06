@@ -1,13 +1,24 @@
 .env
-.DS_Store
-.claude/
-*.sql
+.env.*
+*.har
+har.txt
+results/
+node_modules/
 
-_research.py
-_research2.py
-_derank.py
-_resave.py
-_month.py
+stored-results/
 
-server2
-memo.py
+.venv/
+__pycache__/
+*.woff
+*.woff2
+*.ttf
+*.ttc
+
+test-results/
+
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.wrangler/
+.dev.vars
+.dev.vars.*

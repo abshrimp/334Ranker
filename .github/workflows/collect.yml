@@ -1,0 +1,170 @@
+name: Collect 334
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'test = past date, isolated server storage; live = normal run'
+        type: choice
+        options:
+          - test
+          - live
+        default: test
+      test_publish:
+        description: "Test only: actually publish both posts to X"
+        type: boolean
+        default: false
+      day:
+        description: 'Target JST date (YYYY-MM-DD; blank = yesterday for test, today for live)'
+        required: false
+        type: string
+      recovery_run_id:
+        description: 'Optional prior run ID: recover its saved report without searching again'
+        required: false
+        type: string
+      recovery_run_attempt:
+        description: 'Prior run attempt for recovery'
+        required: false
+        default: '1'
+        type: string
+      recovery_backup:
+        description: 'Use backup artifact instead of primary'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: collect-334
+  cancel-in-progress: false
+env:
+  TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
+  SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
+  PREPARE_BEFORE_MS: ${{ vars.PREPARE_BEFORE_MS || '40000' }}
+  SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '10000' }}
+  KEYWORD: ${{ vars.KEYWORD || '334' }}
+  TOP_N: ${{ vars.TOP_N || '30' }}
+  SPECIAL_RESULT_MS: ${{ vars.SPECIAL_RESULT_MS || '334' }}
+  SPECIAL_RANK: ${{ vars.SPECIAL_RANK || '334' }}
+  NEAR_RESULT_MS: ${{ vars.NEAR_RESULT_MS || '10' }}
+  PAGE_COUNT: ${{ vars.PAGE_COUNT || '20' }}
+  MAX_PAGES: ${{ vars.MAX_PAGES || '30' }}
+  HTTP_TIMEOUT_MS: ${{ vars.HTTP_TIMEOUT_MS || '20000' }}
+  IMAGE_SCALE: ${{ vars.IMAGE_SCALE || '3' }}
+  AVATAR_TIMEOUT_MS: ${{ vars.AVATAR_TIMEOUT_MS || '5000' }}
+  ARTIFACT_RETENTION_DAYS: ${{ vars.ARTIFACT_RETENTION_DAYS || '30' }}
+  READ_ATTEMPTS: ${{ vars.READ_ATTEMPTS || '3' }}
+  MEDIA_ATTEMPTS: ${{ vars.MEDIA_ATTEMPTS || '3' }}
+  RENDER_ATTEMPTS: ${{ vars.RENDER_ATTEMPTS || '3' }}
+  DELIVERY_ATTEMPTS: ${{ vars.DELIVERY_ATTEMPTS || '4' }}
+  RETRY_BASE_MS: ${{ vars.RETRY_BASE_MS || '1000' }}
+  RETRY_MAX_DELAY_MS: ${{ vars.RETRY_MAX_DELAY_MS || '10000' }}
+  RENDER_TIMEOUT_MS: ${{ vars.RENDER_TIMEOUT_MS || '120000' }}
+  SETUP_ATTEMPTS: ${{ vars.SETUP_ATTEMPTS || '3' }}
+  RESULT_SERVER_URL: ${{ vars.RESULT_SERVER_URL }}
+  WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
+  TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
+  X_MEDIA_UPLOAD_URL: ${{ vars.X_MEDIA_UPLOAD_URL }}
+  TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
+  TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
+  PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
+jobs:
+  collect:
+    runs-on: macos-26
+    timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
+    env:
+      CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+      REQUIRE_APPLE_EMOJI: 'true'
+      PYTHON_PATH: .venv/bin/python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test
+        run: npm test
+      - name: Prepare renderer
+        id: renderer
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
+        shell: bash
+        run: bash scripts/setup-renderer.sh
+      - name: Recover saved artifact (manual only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ranking-${{ inputs.recovery_run_id }}-${{ inputs.recovery_run_attempt }}${{ inputs.recovery_backup && '-backup' || '' }}
+          run-id: ${{ inputs.recovery_run_id }}
+          github-token: ${{ github.token }}
+          path: results/
+      - name: Search, publish and render
+        id: pipeline
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
+        env:
+          X_WEB_BEARER: ${{ secrets.X_WEB_BEARER }}
+          X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
+          X_CSRF_TOKEN: ${{ secrets.X_CSRF_TOKEN }}
+          RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
+          TARGET_DAY: ${{ inputs.day }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'live' }}
+          TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
+        run: node collect.mjs "$TARGET_DAY"
+      - name: Locate checkpoint
+        id: report
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(results/????-??-??.json)
+          if [[ ${#files[@]} == 1 ]]; then
+            echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
+          elif [[ ${#files[@]} -gt 1 ]]; then
+            echo '::error::Multiple reports found; refusing to guess.'
+            exit 1
+          fi
+      - name: Recover interrupted pipeline or explicitly selected report
+        id: recover
+        if: ${{ !cancelled() && steps.report.outputs.path != '' }}
+        timeout-minutes: ${{ fromJSON(vars.RECOVERY_TIMEOUT_MINUTES || '15') }}
+        env:
+          REPORT_PATH: ${{ steps.report.outputs.path }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          X_WEB_BEARER: ${{ secrets.X_WEB_BEARER }}
+          X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
+          X_CSRF_TOKEN: ${{ secrets.X_CSRF_TOKEN }}
+          RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
+        run: node recover.mjs "$REPORT_PATH"
+      - name: Save final artifact even on failure
+        id: artifact
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(vars.ARTIFACT_TIMEOUT_MINUTES || '5') }}
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ranking-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+      - name: Backup artifact upload
+        if: ${{ always() && steps.artifact.outcome == 'failure' }}
+        timeout-minutes: ${{ fromJSON(vars.ARTIFACT_TIMEOUT_MINUTES || '5') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ranking-${{ github.run_id }}-${{ github.run_attempt }}-backup
+          path: results/
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+      - name: Summarize final state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if command -v node >/dev/null; then
+            node scripts/summary.mjs >> "$GITHUB_STEP_SUMMARY"
+          fi

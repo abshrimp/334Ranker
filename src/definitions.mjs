@@ -1,0 +1,53 @@
+import {retry,retryAfterMs} from './retry.mjs';
+// Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
+// Read public resources only; never send session credentials or execute downloaded JS.
+const MAX = 20_000_000;
+const mainPattern = /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9_-]+\.js$/;
+const safeKey = k => typeof k === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k) && !['__proto__','constructor','prototype'].includes(k);
+function check(ok,message){if(!ok)throw Error(message);}
+export function parseLiteral(s){
+ let i=0;const ws=()=>{while(i<s.length&&/\s/.test(s[i]))i++;};
+ function str(){const q=s[i++];let raw='';while(i<s.length){const c=s[i++];if(c===q)return q==='"'?JSON.parse('"'+raw+'"'):raw.replace(/\\(['\\])/g,'$1');if(c==='\\')raw+=c+(s[i++]??'');else raw+=c;}throw Error('unterminated string');}
+ function val(depth=0){check(depth<=40,'literal depth');ws();const c=s[i];if(c==='"'||c==="'")return str();
+  if(c==='{'||c==='['){i++;const o=c==='{'?Object.create(null):[],end=c==='{'?'}':']';ws();while(s[i]!==end){check(i<s.length,'unterminated literal');if(c==='{'){const quoted=s[i]==='"'||s[i]==="'";const k=quoted?str():/^[\w$]+/.exec(s.slice(i))?.[0];check(k&&!['__proto__','constructor','prototype'].includes(k),'invalid key');if(!quoted)i+=k.length;ws();check(s[i++]===':','expected colon');o[k]=val(depth+1);}else o.push(val(depth+1));ws();if(s[i]===end)break;check(s[i++]===',','expected comma');ws();}i++;return o;}
+  const m=/^(?:!0|!1|true|false|null|void\s+0|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(s.slice(i))?.[0];check(m,'unsupported literal');i+=m.length;return m==='!0'||m==='true'?true:m==='!1'||m==='false'?false:m==='null'||m.startsWith('void')?null:Number(m);
+ }return val();
+}
+export function readPage(html){
+ check(typeof html==='string'&&html.length<=MAX,'invalid HTML size');
+ const urls=new Set(), flags=Object.create(null);let state=null;
+ for(const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){
+  const src=/\bsrc\s*=\s*(["'])(.*?)\1/i.exec(m[1])?.[2];if(src){if(mainPattern.test(src))urls.add(src);continue;}
+  const a=/\bwindow\.__INITIAL_STATE__\s*=\s*(?=\{)/.exec(m[2]);if(!a)continue;
+  check(state===null,'multiple initial states');state=parseLiteral(m[2].slice(a.index+a[0].length));
+ }
+ check(urls.size===1,'cannot identify a unique current main.js');check(state?.featureSwitch,'featureSwitch missing from public page');
+ // Same precedence as Tweet Cleaner. The public state may differ from logged-in state.
+ for(const config of [state.featureSwitch.defaultConfig,state.featureSwitch.user?.config,state.featureSwitch.debug]){
+  if(!config||typeof config!=='object')continue;
+  for(const [k,entry] of Object.entries(config)){if(!safeKey(k))continue;const v=entry&&typeof entry==='object'?entry.value:entry;if(v===true||v==='true'||v==='!0')flags[k]=true;else if(v===false||v==='false'||v==='!1')flags[k]=false;else delete flags[k];}
+ }return {mainUrl:[...urls][0],flags};
+}
+export function extractDefinition(js,flags,operation="SearchTimeline"){
+ check(typeof js==='string'&&js.length<=MAX,'invalid main.js size');
+ const re=/\{\s*(?:queryId|["']queryId["'])\s*:\s*["']([\w-]+)["']\s*,\s*(?:operationName|["']operationName["'])\s*:\s*["']([\w]+)["']|\{\s*(?:operationName|["']operationName["'])\s*:\s*["']([\w]+)["']\s*,\s*(?:queryId|["']queryId["'])\s*:\s*["']([\w-]+)["']/g;
+ const defs=new Map();
+ for(const m of js.matchAll(re)){const id=m[1]??m[4],name=m[2]??m[3];if(name!==operation)continue;check(/^[A-Za-z0-9_-]{20,64}$/.test(id),'invalid query ID');const d=parseLiteral(js.slice(m.index,m.index+40000));const meta=d.metadata;check(d.queryId===id&&d.operationName===name&&d.operationType===(operation==='CreateTweet'?'mutation':'query'),'unexpected operation');check(Array.isArray(meta?.featureSwitches)&&Array.isArray(meta?.fieldToggles),'missing operation metadata');check([...meta.featureSwitches,...meta.fieldToggles].every(safeKey),'invalid metadata key');const sig=JSON.stringify([id,[...new Set(meta.featureSwitches)].sort(),[...new Set(meta.fieldToggles)].sort()]);defs.set(sig,{id,keys:[...new Set(meta.featureSwitches)],toggles:[...new Set(meta.fieldToggles)]});}
+ check(defs.size===1,operation+' definition missing or ambiguous');const {id,keys,toggles}=[...defs.values()][0];check(keys.length,'missing feature keys');
+ // No stale values, no guessing, no account-specific flags synthesized.
+ const missing=keys.filter(k=>!Object.hasOwn(flags,k)||typeof flags[k]!=='boolean');check(!missing.length,'missing feature flags: '+missing.join(', '));check(!toggles.length,'unverified '+operation+' field toggles: '+toggles.join(', '));
+ return {operation,queryId:id,features:Object.fromEntries(keys.map(k=>[k,flags[k]])),variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:false,withQuickPromoteEligibilityTweetFields:false}};
+}
+async function publicText(url,fetcher){
+ const res=await fetcher(url,{credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
+ if(!res.ok){const e=Error(`Public metadata HTTP ${res.status}; stopped`);e.status=res.status;e.retryAfter=retryAfterMs(res.headers.get('retry-after'));throw e;}const body=await res.text();check(body.length<=MAX,'metadata resource too large');return body;
+}
+export async function discoverDefinition(fetcher=fetch,includePost=false,options={}){
+ const read=url=>retry(()=>publicText(url,fetcher),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs});
+ const page=readPage(await read('https://x.com/'));
+ const js=await read(page.mainUrl);
+ const d=extractDefinition(js,page.flags);
+ let postDefinition=null,postError=null;
+ if(includePost){try{postDefinition=extractDefinition(js,page.flags,"CreateTweet");}catch(e){postError=e.message;}}
+ return {definition:d,postDefinition,postError,source:page.mainUrl};
+}

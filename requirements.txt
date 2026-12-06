@@ -1,6 +1,0 @@
-chromedriver-binary-auto
-selenium-wire
-selenium
-requests
-unofficial-twitter-client
-blinker==1.7.0

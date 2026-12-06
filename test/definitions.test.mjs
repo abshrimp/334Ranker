@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readPage,extractDefinition,discoverDefinition} from '../src/definitions.mjs';
+const url='https://abs.twimg.com/responsive-web/client-web/main.abcd1234.js';
+const id='abcdefghijklmnopqrstuv';
+const html=`<script>window.__INITIAL_STATE__={"featureSwitch":{"defaultConfig":{"flag_a":{"value":false},"flag_b":{"value":true}},"user":{"config":{"flag_a":{"value":"true"}}},"debug":{"flag_b":{"value":false}}}};</script><script src="${url}"></script>`;
+const def=(qid=id,keys=['flag_a','flag_b'],toggles=[])=>`x.exports={queryId:"${qid}",operationName:"SearchTimeline",operationType:"query",metadata:{featureSwitches:${JSON.stringify(keys)},fieldToggles:${JSON.stringify(toggles)}}};`;
+test('read initial flag values with precedence',()=>{const p=readPage(html);assert.equal(p.mainUrl,url);assert.deepEqual({...p.flags},{flag_a:true,flag_b:false})});
+test('resolve dynamic definition',()=>{const d=extractDefinition(def(),readPage(html).flags);assert.equal(d.queryId,id);assert.deepEqual(d.features,{flag_a:true,flag_b:false})});
+test('missing flag, unknown toggle, ambiguous IDs fail closed',()=>{const f=readPage(html).flags;assert.throws(()=>extractDefinition(def(id,['missing']),f),/missing feature/);assert.throws(()=>extractDefinition(def(id,['flag_a'],['newToggle']),f),/field toggles/);assert.throws(()=>extractDefinition(def()+def('zyxwvutsrqponmlkjihgfe'),f),/ambiguous/)});
+test('each discovery fetches current HTML and JS without credentials',async()=>{const calls=[];let i=0;const fetcher=async(u,o)=>{calls.push(u);assert.equal(o.credentials,'omit');assert.equal(o.redirect,'error');assert.equal(o.cache,'no-store');return new Response(u===url?def(i++? 'zyxwvutsrqponmlkjihgfe':id):html)};assert.equal((await discoverDefinition(fetcher)).definition.queryId,id);assert.equal((await discoverDefinition(fetcher)).definition.queryId,'zyxwvutsrqponmlkjihgfe');assert.deepEqual(calls,['https://x.com/',url,'https://x.com/',url])});
+test('public access errors stop without fallback',async()=>{let calls=0;await assert.rejects(discoverDefinition(async()=>{calls++;return new Response('',{status:403})}),/403/);assert.equal(calls,1)});
+test('CreateTweet mutation metadata resolved from same bundle',()=>{const flags=readPage(html).flags;const js=def().replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"');const d=extractDefinition(js,flags,'CreateTweet');assert.equal(d.operation,'CreateTweet');assert.deepEqual(d.features,{flag_a:true,flag_b:false});});
