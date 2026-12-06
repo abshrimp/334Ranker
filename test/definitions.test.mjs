@@ -8,7 +8,7 @@ const html=`<script>window.__INITIAL_STATE__={"featureSwitch":{"defaultConfig":{
 const def=(qid=id,keys=['flag_a','flag_b'],toggles=[])=>`x.exports={queryId:"${qid}",operationName:"SearchTimeline",operationType:"query",metadata:{featureSwitches:${JSON.stringify(keys)},fieldToggles:${JSON.stringify(toggles)}}};`;
 test('read initial flag values with precedence',()=>{const p=readPage(html);assert.equal(p.mainUrl,url);assert.deepEqual({...p.flags},{flag_a:true,flag_b:false})});
 test('resolve dynamic definition',()=>{const d=extractDefinition(def(),readPage(html).flags);assert.equal(d.queryId,id);assert.deepEqual(d.features,{flag_a:true,flag_b:false})});
-test('missing flag, unknown toggle, ambiguous IDs fail closed',()=>{const f=readPage(html).flags;assert.throws(()=>extractDefinition(def(id,['missing']),f),/missing feature/);assert.throws(()=>extractDefinition(def(id,['flag_a'],['newToggle']),f),/field toggles/);assert.throws(()=>extractDefinition(def()+def('zyxwvutsrqponmlkjihgfe'),f),/ambiguous/)});
+test('missing flag defaults to false; unknown toggle and ambiguous IDs fail closed',()=>{const f=readPage(html).flags;assert.deepEqual(extractDefinition(def(id,['missing']),f).features,{missing:false});assert.throws(()=>extractDefinition(def(id,['flag_a'],['newToggle']),f),/field toggles/);assert.throws(()=>extractDefinition(def()+def('zyxwvutsrqponmlkjihgfe'),f),/ambiguous/)});
 test('each discovery fetches current HTML and JS without credentials',async()=>{const calls=[];let i=0;const fetcher=async(u,o)=>{calls.push(u);assert.equal(o.credentials,'omit');assert.equal(o.redirect,'error');assert.equal(o.cache,'no-store');return new Response(u===url?def(i++? 'zyxwvutsrqponmlkjihgfe':id):html)};assert.equal((await discoverDefinition(fetcher)).definition.queryId,id);assert.equal((await discoverDefinition(fetcher)).definition.queryId,'zyxwvutsrqponmlkjihgfe');assert.deepEqual(calls,['https://x.com/',url,'https://x.com/',url])});
 test('public access errors stop without fallback',async()=>{let calls=0;await assert.rejects(discoverDefinition(async()=>{calls++;return new Response('',{status:403})}),/403/);assert.equal(calls,1)});
 test('CreateTweet mutation metadata resolved from same bundle',()=>{const flags=readPage(html).flags;const js=def().replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"');const d=extractDefinition(js,flags,'CreateTweet');assert.equal(d.operation,'CreateTweet');assert.deepEqual(d.features,{flag_a:true,flag_b:false});});
@@ -57,13 +57,14 @@ test('missing search credentials do not launch browser or fall back to post acco
  assert.equal(called,false);
 });
 
-test('known Made on X feature defaults to false only when live value is absent',()=>{
+test('all declared missing features default to false only when live value is absent',()=>{
  const key='responsive_web_made_on_x_label_enabled';
  const js=def(id,['flag_a',key]);
  assert.deepEqual(extractDefinition(js,{flag_a:true}).features,{flag_a:true,[key]:false});
  assert.deepEqual(extractDefinition(js,{flag_a:true,[key]:true}).features,{flag_a:true,[key]:true});
  assert.deepEqual(extractDefinition(js,{flag_a:false,[key]:false}).features,{flag_a:false,[key]:false});
- assert.throws(()=>extractDefinition(def(id,[key,'unknown_feature']),{}),/missing feature flags: unknown_feature/);
+ assert.deepEqual(extractDefinition(def(id,[key,'unknown_feature']),{}).features,{[key]:false,unknown_feature:false});
+ assert.deepEqual(extractDefinition(def(id,['unknown_feature','flag_a']),{unknown_feature:'invalid',flag_a:true,unrelated:true}).features,{unknown_feature:false,flag_a:true});
 });
 
 const fallbackOpts={metadataAttempts:3,metadataRetryWait:async()=>{},pageLoader:async()=>({scripts:[url],featureSwitch:{defaultConfig:{flag_a:true,flag_b:false}}})};
@@ -80,8 +81,8 @@ test('missing post definition is retried independently of fresh search definitio
  let reads=0;const result=await discoverBrowserDefinition(async()=>{reads++;return new Response(def());},true,fallbackOpts);
  assert.equal(reads,3);assert.equal(result.definition.queryId,id);assert.equal(result.postDefinition.queryId,'l4hk8uVGvR-a8kzQ4nOhPA');assert.deepEqual(result.fallbackOperations,['CreateTweet']);
 });
-test('no fallback or retry on denial, missing flags, ambiguous IDs, or login failure',async()=>{
- for(const [response,error] of [[()=>new Response('',{status:403}),/403/],[()=>new Response('',{status:429}),/429/],[()=>new Response(def(id,['unknown_flag'])),/missing feature/],[()=>new Response(def()+def('zyxwvutsrqponmlkjihgfe')),/ambiguous/]]){
+test('no fallback or retry on denial, unknown toggles, ambiguous IDs, or login failure',async()=>{
+ for(const [response,error] of [[()=>new Response('',{status:403}),/403/],[()=>new Response('',{status:429}),/429/],[()=>new Response(def(id,['unknown_flag'],['unknown_toggle'])),/field toggles/],[()=>new Response(def()+def('zyxwvutsrqponmlkjihgfe')),/ambiguous/]]){
   let reads=0;await assert.rejects(discoverBrowserDefinition(async()=>{reads++;return response();},false,fallbackOpts),error);assert.equal(reads,1);
  }
  let calls=0;await assert.rejects(discoverBrowserDefinition(async()=>{calls++;return new Response(def());},false,{...fallbackOpts,pageLoader:async()=>{throw Error('Authenticated metadata HTTP 403; stopped');}}),/403/);assert.equal(calls,0);
