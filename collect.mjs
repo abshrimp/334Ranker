@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
 import {SearchClient} from './src/search.mjs';
 import {credentialsFor,authHeaders} from './src/auth.mjs';
-import {discoverBrowserDefinition} from './src/definitions.mjs';
+import {discoverBrowserDefinition,compareHarDefinition} from './src/definitions.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
@@ -28,6 +28,10 @@ try {
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
   const {definition,postDefinition,postError,source,fallbackOperations}=await discoverBrowserDefinition(fetch,c.publish,c);
   console.log(`Metadata bundle: ${source.split('/').at(-1)}; HAR fallback: ${fallbackOperations.join(', ')||'none'}`);
+  const metadataComparison=[definition,postDefinition].filter(Boolean).map(d=>compareHarDefinition(d,fallbackOperations.includes(d.operation)));
+  for(const comparison of metadataComparison)console.log('Query ID comparison: '+JSON.stringify(comparison));
+  report.metadataComparison=metadataComparison;
+  await saveReport(c,report);
   const client=new SearchClient(definition,credentialsFor('search'));
   if(c.publish){
     try{
@@ -43,7 +47,7 @@ try {
   const searchStarted=Date.now();
   const cutoff=historical?scheduled:searchStarted;
   const publication={winner:c.publish&&!publisher?{state:'review_required',reason:postError}:'disabled',top:'disabled'};
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadataComparison,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
   const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c)+(historical?` until_time:${Math.ceil((cutoff+1)/1000)}`:''),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readPage,readSnapshot,extractDefinition,discoverDefinition,discoverBrowserDefinition} from '../src/definitions.mjs';
+import {readPage,readSnapshot,extractDefinition,discoverDefinition,discoverBrowserDefinition,compareHarDefinition} from '../src/definitions.mjs';
 const url='https://abs.twimg.com/responsive-web/client-web/main.abcd1234.js';
 const authEnv={X_WEB_BEARER:'mock',X_SEARCH_AUTH_TOKEN:'search-auth',X_SEARCH_CSRF_TOKEN:'search-csrf',X_POST_AUTH_TOKEN:'post-auth',X_POST_CSRF_TOKEN:'post-csrf',RESULT_SERVER_TOKEN:'receiver'};
 const id='abcdefghijklmnopqrstuv';
@@ -113,4 +113,17 @@ test('CreateTweet includes declared field toggles in a mocked request only',asyn
  });
  assert.equal(await p.post('synthetic'), '123');
  assert.throws(()=>new Publisher({...d,fieldToggles:{newToggle:'false'}},{},{timeoutMs:1000}),/Invalid CreateTweet field toggles/);
+});
+
+test('Query ID diagnostics compare live and saved HAR metadata without changing selected definition',()=>{
+ const live=extractDefinition(def(),readPage(html).flags);
+ const actual=compareHarDefinition(live);
+ assert.equal(actual.queryId,id);
+ assert.equal(actual.harQueryId,'vLHjqbDv7TPFMBkIIO1nOA');
+ assert.equal(actual.queryIdMatches,false);
+ assert.equal(actual.source,'main.js');
+ const matching={...live,queryId:actual.harQueryId};
+ assert.equal(compareHarDefinition(matching).queryIdMatches,true);
+ assert.equal(compareHarDefinition(matching,true).source,'har-fallback');
+ assert.deepEqual(Object.keys(actual).sort(),['operation','source','queryId','harQueryId','queryIdMatches','harCapturedAt'].sort());
 });

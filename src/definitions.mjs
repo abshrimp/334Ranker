@@ -69,6 +69,19 @@ async function publicText(url,fetcher){
  const res=await fetcher(url,{credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
  if(!res.ok){const e=Error(`Public metadata HTTP ${res.status}; stopped`);e.status=res.status;e.retryAfter=retryAfterMs(res.headers.get('retry-after'));throw e;}const body=await res.text();check(body.length<=MAX,'metadata resource too large');return body;
 }
+// Compare only non-secret, validated operation metadata with the saved HAR snapshot.
+export function compareHarDefinition(definition, fallback=false){
+ const har=HAR_DEFINITIONS[definition.operation];
+ if(!har)throw Error('No saved HAR definition for operation');
+ return {
+  operation:definition.operation,
+  source:fallback?'har-fallback':'main.js',
+  queryId:definition.queryId,
+  harQueryId:har.queryId,
+  queryIdMatches:definition.queryId===har.queryId,
+  harCapturedAt:har.capturedAt
+ };
+}
 export async function discoverDefinition(fetcher=fetch,includePost=false,options={}){
  const read=url=>retry(()=>publicText(url,fetcher),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs});
  const page=options.pageLoader?readSnapshot(await options.pageLoader(options)):readPage(await read('https://x.com/'));
