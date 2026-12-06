@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readPage,readSnapshot,extractDefinition,discoverDefinition,discoverBrowserDefinition} from '../src/definitions.mjs';
 const url='https://abs.twimg.com/responsive-web/client-web/main.abcd1234.js';
+const authEnv={X_WEB_BEARER:'mock',X_SEARCH_AUTH_TOKEN:'search-auth',X_SEARCH_CSRF_TOKEN:'search-csrf',X_POST_AUTH_TOKEN:'post-auth',X_POST_CSRF_TOKEN:'post-csrf',RESULT_SERVER_TOKEN:'receiver'};
 const id='abcdefghijklmnopqrstuv';
 const html=`<script>window.__INITIAL_STATE__={"featureSwitch":{"defaultConfig":{"flag_a":{"value":false},"flag_b":{"value":true}},"user":{"config":{"flag_a":{"value":"true"}}},"debug":{"flag_b":{"value":false}}}};</script><script src="${url}"></script>`;
 const def=(qid=id,keys=['flag_a','flag_b'],toggles=[])=>`x.exports={queryId:"${qid}",operationName:"SearchTimeline",operationType:"query",metadata:{featureSwitches:${JSON.stringify(keys)},fieldToggles:${JSON.stringify(toggles)}}};`;
@@ -26,19 +27,32 @@ test('browser snapshot supports consumed initial state and rejects missing or am
 test('browser denial does not fall back to direct access',async()=>{
  let calls=0;await assert.rejects(discoverBrowserDefinition(async()=>{calls++;throw Error('unexpected fetch');},false,{pageLoader:async()=>{throw Error('Public metadata challenge detected; stopped');}}),/challenge/);assert.equal(calls,0);
 });
-test('browser subprocess receives no account credentials or server tokens',async()=>{
+test('browser subprocess receives only search session cookies, not bearer, post or receiver credentials',async()=>{
  const {browserPage}=await import('../src/browser-metadata.mjs');
- const snapshot=await browserPage({chromium:'/mock/chrome',metadataTimeoutMs:3000},async(cmd,args,opts)=>{
+ const snapshot=await browserPage({chromium:'/mock/chrome',metadataTimeoutMs:3000,authEnv},async(cmd,args,opts)=>{
   assert.ok(args.includes('/mock/chrome'));assert.ok(args.includes('3000'));
-  assert.ok(Object.keys(opts.env).every(k=>!/^X_|^RESULT_SERVER_|^GITHUB_TOKEN/.test(k)));
+  assert.deepEqual(Object.fromEntries(Object.entries(opts.env).filter(([k])=>/^X_|^RESULT_SERVER_|^GITHUB_TOKEN/.test(k))),{X_METADATA_AUTH_TOKEN:'search-auth',X_METADATA_CSRF_TOKEN:'search-csrf'});
+  assert.ok(!args.some(a=>a.includes('search-auth')||a.includes('search-csrf')));
   return {stdout:JSON.stringify({scripts:[url],featureSwitch:{}})};
  });
  assert.equal(snapshot.scripts[0],url);
- await assert.rejects(browserPage({},async()=>({stdout:'{"error":"Public metadata HTTP 403; stopped"}'})),/403/);
+ await assert.rejects(browserPage({authEnv},async()=>({stdout:'{"error":"Public metadata HTTP 403; stopped"}'})),/403/);
 });
 
 test('browser subprocess errors expose only safe diagnostic categories',async()=>{
  const {browserPage}=await import('../src/browser-metadata.mjs');
- await assert.rejects(browserPage({},async()=>{throw Object.assign(Error('private detail'),{code:'ENOENT'});}),/python-not-found/);
- await assert.rejects(browserPage({},async()=>{throw Object.assign(Error('private detail'),{killed:true});}),/timeout/);
+ await assert.rejects(browserPage({authEnv},async()=>{throw Object.assign(Error('private detail'),{code:'ENOENT'});}),/python-not-found/);
+ await assert.rejects(browserPage({authEnv},async()=>{throw Object.assign(Error('private detail'),{killed:true});}),/timeout/);
+});
+
+test('inline state fallback parses features without logging raw state',()=>{
+ const snap={scripts:[url],inlineState:'window.__INITIAL_STATE__={featureSwitch:{defaultConfig:{flag_a:{value:!0}}}};'};
+ assert.deepEqual({...readSnapshot(snap).flags},{flag_a:true});
+ assert.throws(()=>readSnapshot({scripts:[url],inlineState:'window.__INITIAL_STATE__={secret:invalid}'}),/Invalid inline initial state/);
+});
+test('missing search credentials do not launch browser or fall back to post account',async()=>{
+ const {browserPage}=await import('../src/browser-metadata.mjs');
+ let called=false;
+ await assert.rejects(browserPage({authEnv:{X_WEB_BEARER:'mock',X_POST_AUTH_TOKEN:'post-auth',X_POST_CSRF_TOKEN:'post-csrf'}},async()=>{called=true;}),/Missing search credentials/);
+ assert.equal(called,false);
 });

@@ -1,7 +1,7 @@
 import {browserPage} from './browser-metadata.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 // Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
-// Read public resources only; do not evaluate downloaded source as Node.js code.
+// Read authorized page metadata and public CDN assets; never evaluate downloaded source as Node.js code.
 const MAX = 20_000_000;
 const mainPattern = /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9_-]+\.js$/;
 const safeKey = k => typeof k === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k) && !['__proto__','constructor','prototype'].includes(k);
@@ -28,9 +28,16 @@ export function readSnapshot(snapshot){
  if(typeof snapshot?.html==='string')return readPage(snapshot.html);
  const urls=new Set((Array.isArray(snapshot?.scripts)?snapshot.scripts:[]).filter(u=>typeof u==='string'&&mainPattern.test(u)));
  check(urls.size===1,'cannot identify a unique current main.js (candidates: '+urls.size+')');
- check(snapshot?.featureSwitch,'featureSwitch missing from public page');
- const flags=Object.create(null), state=snapshot;
- // Same precedence as Tweet Cleaner. The public state may differ from logged-in state.
+ let featureSwitch=snapshot?.featureSwitch;
+ if(!featureSwitch&&typeof snapshot?.inlineState==='string'){
+  check(snapshot.inlineState.length<=MAX,'invalid inline state size');
+  const a=/\bwindow\.__INITIAL_STATE__\s*=\s*(?=\{)/.exec(snapshot.inlineState);
+  check(a,'initial state assignment missing');
+  try{featureSwitch=parseLiteral(snapshot.inlineState.slice(a.index+a[0].length))?.featureSwitch;}catch{throw Error('Invalid inline initial state; stopped');}
+ }
+ check(featureSwitch,'featureSwitch missing from page');
+ const flags=Object.create(null), state={featureSwitch};
+ // Same precedence as Tweet Cleaner. Features can differ between accounts; posting account flags remain unverified.
  for(const config of [state.featureSwitch.defaultConfig,state.featureSwitch.user?.config,state.featureSwitch.debug]){
   if(!config||typeof config!=='object')continue;
   for(const [k,entry] of Object.entries(config)){if(!safeKey(k))continue;const v=entry&&typeof entry==='object'?entry.value:entry;if(v===true||v==='true'||v==='!0')flags[k]=true;else if(v===false||v==='false'||v==='!1')flags[k]=false;else delete flags[k];}

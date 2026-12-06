@@ -1,10 +1,11 @@
-"""Read public X metadata in an ordinary, isolated Chrome context.
+"""Read metadata from the configured account's ordinary authenticated session.
 
-No login, imported cookies, challenge solving, fingerprint changes or synthetic events.
-Only the public script URLs and feature switches leave the browser.
+No challenge cookies, challenge solving, fingerprint changes or synthetic events.
+The ephemeral browser context is never persisted.
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -20,37 +21,54 @@ class MetadataError(Exception):
 
 
 def check_page(page):
-    if page.url.split("/")[2:3] != ["x.com"]:
-        raise MetadataError("Public metadata navigation left x.com; stopped")
+    from urllib.parse import urlsplit
+    current = urlsplit(page.url)
+    if current.scheme != "https" or current.hostname != "x.com":
+        raise MetadataError("Authenticated metadata navigation left x.com; stopped")
+    if current.path.startswith(("/i/flow/login", "/i/flow/signup", "/login", "/account/access")):
+        raise MetadataError("Search session not accepted or account requires attention; stopped")
     if page.locator("iframe[src*='challenges.cloudflare.com'], #challenge-form, #cf-challenge-running, #cf-turnstile").count():
-        raise MetadataError("Public metadata challenge detected; stopped")
+        raise MetadataError("Authenticated metadata challenge detected; stopped")
     if re.search(r"just a moment|access denied|attention required|verify you are human", page.title(), re.I):
-        raise MetadataError("Public metadata access challenge or denial; stopped")
+        raise MetadataError("Authenticated metadata access challenge or denial; stopped")
 
 
 def snapshot(page, timeout_ms):
     deadline = time.monotonic() + timeout_ms / 1000
     while True:
         check_page(page)
-        data = page.evaluate("""() => ({
+        data = page.evaluate(r"""() => ({
             scripts: Array.from(document.scripts, s => s.src).filter(Boolean),
             featureSwitch: window.__INITIAL_STATE__?.featureSwitch ?? null,
-            hasInlineState: Array.from(document.scripts).some(s => !s.src &&
-                s.textContent.includes('window.__INITIAL_STATE__'))
+            inlineStates: Array.from(document.scripts).filter(s => !s.src &&
+                /window\.__INITIAL_STATE__\s*=\s*\{/.test(s.textContent)).map(s => s.textContent)
         })""")
         urls = sorted(set(u for u in data["scripts"] if MAIN.fullmatch(u)))
         if len(urls) > 1:
-            raise MetadataError("Public metadata main.js ambiguous; stopped")
+            raise MetadataError("Authenticated metadata main.js ambiguous; stopped")
         if len(urls) == 1 and data["featureSwitch"]:
             return {"scripts": urls, "featureSwitch": data["featureSwitch"]}
-        if len(urls) == 1 and data["hasInlineState"]:
-            # State may have been consumed by the app. Parse the inline literal in Node.
-            html = page.content()
-            if len(html) > MAX:
-                raise MetadataError("Public metadata HTML too large")
-            return {"html": html}
+        if len(urls) == 1 and data["inlineStates"]:
+            # Parse the inline state as data, not JavaScript. Never return full HTML.
+            if len(data["inlineStates"]) != 1:
+                raise MetadataError("Multiple inline initial states; stopped")
+            inline = data["inlineStates"][0]
+            if len(inline) > MAX:
+                raise MetadataError("Initial state too large; stopped")
+            match = re.search(r"window\.__INITIAL_STATE__\s*=\s*(?=\{)", inline)
+            if not match:
+                raise MetadataError("Initial state assignment missing; stopped")
+            try:
+                state, _ = json.JSONDecoder().raw_decode(inline[match.end():])
+            except ValueError:
+                # Keep legacy literal support in the parent process. The pipe is
+                # private; neither the raw state nor parser exceptions are logged.
+                return {"scripts": urls, "inlineState": inline}
+            if not isinstance(state, dict) or not isinstance(state.get("featureSwitch"), dict):
+                raise MetadataError("Initial feature state missing; stopped")
+            return {"scripts": urls, "featureSwitch": state["featureSwitch"]}
         if time.monotonic() >= deadline:
-            raise MetadataError("Public metadata unavailable (main.js candidates: %d, initial feature state: %s); stopped" %
+            raise MetadataError("Authenticated metadata unavailable (main.js candidates: %d, initial feature state: %s); stopped" %
                                 (len(urls), bool(data["featureSwitch"])))
         page.wait_for_timeout(250)
 
@@ -60,6 +78,11 @@ def main():
     p.add_argument("--chromium", default="chromium")
     p.add_argument("--timeout-ms", type=int, default=20000)
     args = p.parse_args()
+    auth_token = os.environ.pop('X_METADATA_AUTH_TOKEN', '')
+    csrf_token = os.environ.pop('X_METADATA_CSRF_TOKEN', '')
+    if not auth_token or not csrf_token:
+        print(json.dumps({'error': 'Missing search account session; stopped'}))
+        return
     executable = shutil.which(args.chromium) or args.chromium
     navigation_responses = []
     phase = 'playwright-start'
@@ -70,6 +93,10 @@ def main():
             try:
                 phase = 'context-create'
                 context = browser.new_context()
+                context.add_cookies([
+                    {'name': 'auth_token', 'value': auth_token, 'domain': '.x.com', 'path': '/', 'secure': True, 'httpOnly': True, 'sameSite': 'Lax'},
+                    {'name': 'ct0', 'value': csrf_token, 'domain': '.x.com', 'path': '/', 'secure': True, 'sameSite': 'Lax'},
+                ])
                 page = context.new_page()
                 phase = 'navigation'
                 def observe_response(res):
@@ -114,16 +141,16 @@ def main():
                 session.on("Network.responseReceived", observe_cdp)
                 response = page.goto("https://x.com/", wait_until="domcontentloaded", timeout=args.timeout_ms)
                 if response is None:
-                    raise MetadataError("Public metadata navigation returned no response")
+                    raise MetadataError("Authenticated metadata navigation returned no response")
                 if not response.ok:
-                    raise MetadataError("Public metadata HTTP %d; stopped" % response.status)
+                    raise MetadataError("Authenticated metadata HTTP %d; stopped" % response.status)
                 if response.headers.get("cf-mitigated") == "challenge":
-                    raise MetadataError("Public metadata challenge detected; stopped")
+                    raise MetadataError("Authenticated metadata challenge detected; stopped")
                 phase = 'snapshot'
                 data = snapshot(page, args.timeout_ms)
                 output = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
                 if len(output) > MAX:
-                    raise MetadataError("Public metadata snapshot too large")
+                    raise MetadataError("Authenticated metadata snapshot too large")
                 print(output)
             finally:
                 browser.close()
@@ -147,7 +174,7 @@ def main():
         details = "; ".join("HTTP %s (%s%s)" % (r["status"], r["server"],
                             ", challenge" if r["challenge"] else "")
                             for r in navigation_responses)
-        print(json.dumps({"error": "Public metadata browser failed at %s (%s); %s; stopped" %
+        print(json.dumps({"error": "Authenticated metadata browser failed at %s (%s); %s; stopped" %
                           (phase, reason, details or "no document response observed")}))
 
 
