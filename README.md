@@ -1,6 +1,6 @@
 <h1 align="center">334Ranker</h1>
 
-<p align="center">毎朝 3:34 の「334」を、ミリ秒単位でランキング。</p>
+<p align="center">毎晩 3:34 の「334」を、ミリ秒単位でランキング。</p>
 
 <p align="center">
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-blue">
@@ -18,7 +18,7 @@
 
 ## 概要
 
-334Ranker は、X（Twitter）に投稿された「334」を自動集計し、午前 3:34:00 からの経過時間で順位を決定するシステムです。GitHub Actions で収集・集計・ランキング画像の生成を行い、結果の保存と X への投稿を自動化します。
+334Ranker は、X（Twitter）に投稿された「334」を自動集計し、AM 3:34:00（JST）からの経過時間で順位を決定するシステムです。GitHub Actions で収集・集計・ランキング画像の生成を行い、結果の保存と X への投稿を自動化します。
 
 - Snowflake ID によるミリ秒単位の時刻判定
 - 上位30位、0.334秒、334位を掲載したランキング画像
