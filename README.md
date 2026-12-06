@@ -4,7 +4,7 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 
 ## 実行フロー
 
-- GitHub Actions の cron は `0 18 * * *` (03:00 JST)。単一の macOS 26 (Apple Silicon) ジョブで環境準備を行い、検索予定の `PREPARE_BEFORE_MS` 前 (既定03:34:21 JST) に定義取得を開始し、検索直前に `TARGET_TIME + SEARCH_WAIT_MS` (既定 03:35:01.000) まで待機。起動・準備が遅れた場合は即時に開始して遅延をログに残します。GitHub のスケジュールには遅延があり、正確な起動・実行時刻は保証されません。
+- GitHub Actions の cron は `0 18 * * *` (03:00 JST)。単一の macOS 26 (Apple Silicon) ジョブで環境準備を行い、検索予定の `PREPARE_BEFORE_MS` 前 (既定03:33:01 JST) に定義取得を開始し、検索直前に `TARGET_TIME + SEARCH_WAIT_MS` (既定 03:35:01.000) まで待機。起動・準備が遅れた場合は即時に開始して遅延をログに残します。GitHub のスケジュールには遅延があり、正確な起動・実行時刻は保証されません。
 - Query ID と Feature 値は毎回、Playwright の新規 Chrome コンテキストで検索用アカウントの認証済みセッションを利用し、通常のページ読み込みを行い、document.scripts と初期 Feature 状態（必要に応じて inline literal）を読み取り、現在の公開 main.js を Node.js で静的解析します。ブラウザ子プロセスには検索用 auth_token / ct0 のみを渡し、投稿用・受信サーバー用の認証情報は渡しません。セッションは永続化せず、アクセス拒否・ログイン要求時は停止します。アクセス拒否・チャレンジ・定義不足時は停止し、別手段への自動切替は行いません。必要な定義が足りない場合は停止します。現在の操作メタデータに宣言された Feature のうち真偽値を取得できないものは `false` で補完し、補完したキーをログに出力します。取得できた実際の真偽値を優先します。Field Toggle は既知の検索用設定値を優先し、未知の項目は `false` で補完してログに記録します。SearchTimeline は GET パラメータ、CreateTweet は POST 本文の `fieldToggles` に指定します。CreateTweet の追加 Field Toggle の実通信は未検証です。不正な定義は引き続き拒否します。
 - 検索クエリは `"334" since_time:<開始時刻の秒切り捨て> -filter:retweets`。検索の下限は既定 03:33:59.990 を秒単位に切り捨てた 03:33:59 です。開始オフセットは検索の取りこぼし対策専用であり、集計対象は `TARGET_TIME`（既定 03:34:00.000）から `TARGET_TIME + SEARCH_END_OFFSET_MS`（既定 03:34:59.999）まで（両端を含む）です。ミリ秒の境界は Snowflake ID から復元してローカルで判定し、基準時刻より前の投稿は参加者数・順位・保存対象から除外します。検索開始が遅れても上限は固定です。
 - 本文の完全一致、リポスト除外、投稿 ID 重複除外、ユーザー ID ごとの最も遅い有効投稿の選択（同一ミリ秒なら投稿 ID が大きい方）を行います。`abs(投稿時刻−基準時刻)` の昇順。同距離は同順位 (1, 2, 2, 4)。同順位の表示順は早い時刻、次に ID 昇順。引用対象が同率 1 位なら先頭の 1 件。
@@ -47,7 +47,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | SEARCH_START_OFFSET_MS | -10 | 検索クエリの開始側の余裕（順位判定には不使用） |
 | SEARCH_WAIT_MS | 61000 | 基準時刻から検索開始までの待機オフセット |
 | SEARCH_END_OFFSET_MS | 59999 | 基準時刻から集計対象の終了までのオフセット（両端を含む） |
-| PREPARE_BEFORE_MS | 40000 | 検索開始の何 ms 前に最新定義を取得するか |
+| PREPARE_BEFORE_MS | 120000 | 検索開始の何 ms 前に最新定義を取得するか |
 | METADATA_TIMEOUT_MS | 20000 | ページ読み込み・定義待機それぞれの上限 (ms) |
 | METADATA_ATTEMPTS | 3 | Query ID が見つからない場合の定義取得回数（1〜5） |
 | KEYWORD | 334 | 完全一致する本文 |
