@@ -10,7 +10,10 @@ export async function browserPage(options={},run=exec){
  let stdout;
  try{
   ({stdout}=await run(process.env.PYTHON_PATH||'python3',[script,'--chromium',options.chromium||'chromium','--timeout-ms',String(timeout)],{env,timeout:2*timeout+15000,maxBuffer:21000000}));
- }catch{throw Error('Public metadata browser failed to start or timed out; stopped');}
+ }catch(e){
+  const reason=e?.killed?'timeout':e?.code==='ENOENT'?'python-not-found':e?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'?'output-too-large':typeof e?.code==='number'?'exit-'+e.code:'process-error';
+  throw Error('Public metadata subprocess failed ('+reason+'); stopped');
+ }
  let snapshot;try{snapshot=JSON.parse(stdout);}catch{throw Error('Invalid public metadata browser output');}
  if(typeof snapshot?.error==='string')throw Error(snapshot.error);
  return snapshot;

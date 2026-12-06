@@ -36,3 +36,9 @@ test('browser subprocess receives no account credentials or server tokens',async
  assert.equal(snapshot.scripts[0],url);
  await assert.rejects(browserPage({},async()=>({stdout:'{"error":"Public metadata HTTP 403; stopped"}'})),/403/);
 });
+
+test('browser subprocess errors expose only safe diagnostic categories',async()=>{
+ const {browserPage}=await import('../src/browser-metadata.mjs');
+ await assert.rejects(browserPage({},async()=>{throw Object.assign(Error('private detail'),{code:'ENOENT'});}),/python-not-found/);
+ await assert.rejects(browserPage({},async()=>{throw Object.assign(Error('private detail'),{killed:true});}),/timeout/);
+});

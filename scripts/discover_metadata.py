@@ -61,12 +61,16 @@ def main():
     p.add_argument("--timeout-ms", type=int, default=20000)
     args = p.parse_args()
     executable = shutil.which(args.chromium) or args.chromium
+    phase = 'playwright-start'
     try:
         with sync_playwright() as pw:
+            phase = 'chrome-launch'
             browser = pw.chromium.launch(executable_path=executable, headless=True)
             try:
+                phase = 'context-create'
                 context = browser.new_context()
                 page = context.new_page()
+                phase = 'navigation'
                 response = page.goto("https://x.com/", wait_until="domcontentloaded", timeout=args.timeout_ms)
                 if response is None:
                     raise MetadataError("Public metadata navigation returned no response")
@@ -74,6 +78,7 @@ def main():
                     raise MetadataError("Public metadata HTTP %d; stopped" % response.status)
                 if response.headers.get("cf-mitigated") == "challenge":
                     raise MetadataError("Public metadata challenge detected; stopped")
+                phase = 'snapshot'
                 data = snapshot(page, args.timeout_ms)
                 output = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
                 if len(output) > MAX:
@@ -83,8 +88,23 @@ def main():
                 browser.close()
     except MetadataError as exc:
         print(json.dumps({"error": str(exc)}))
-    except PlaywrightError:
-        print(json.dumps({"error": "Public metadata browser navigation or evaluation failed; stopped"}))
+    except PlaywrightError as exc:
+        # Only log a bounded, classified diagnostic; never emit HTML, URLs with
+        # query parameters, browser command lines, cookies, or full exception text.
+        message = str(exc)
+        network = re.search(r"net::ERR_[A-Z0-9_]+", message)
+        if network:
+            reason = network.group(0)
+        elif "Execution context was destroyed" in message:
+            reason = "execution-context-destroyed"
+        elif "Target page, context or browser has been closed" in message:
+            reason = "target-closed"
+        elif "Timeout" in type(exc).__name__:
+            reason = "timeout"
+        else:
+            reason = "playwright-error"
+        print(json.dumps({"error": "Public metadata browser failed at %s (%s); stopped" %
+                          (phase, reason)}))
 
 
 if __name__ == "__main__":
