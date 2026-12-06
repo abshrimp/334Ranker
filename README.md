@@ -19,7 +19,7 @@ GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`�
 
 - 定義の取得・検索・ページネーション・集計・macOS 上の PNG 生成・Artifacts 保存は通常と同じ処理です。ただし過去の時間窓を指定し、予定時刻までの待機は行いません。
 - `day` に `YYYY-MM-DD` を入力すれば別の日を指定できます。空欄時の遡及日数は `TEST_DAYS_AGO`（既定1）で調整できます。対象時間窓が未終了ならエラーにして停止します。
-- `test_publish` は既定で OFF。ON にすると、本番の `PUBLISH_ENABLED` の設定とは独立して、実際に X に優勝者の引用ポストと画像付きポストを行います。初期文面は `[TEST] Today's winner` / `[TEST] Today's top 30`。接続する X アカウントは本番と同じ Secrets です。`TEST_POST_PREFIX` で接頭辞を変更できます。
+- `test_publish` は既定で OFF。ON にすると、本番の `PUBLISH_ENABLED` の設定とは独立して、実際に X に優勝者の引用ポストと画像付きポストを行います。初期文面は `[TEST] Today's winner` / `[TEST] Today's top 30`。投稿する X アカウントは本番と同じ投稿用 Secrets です（検索用とは分離）。`TEST_POST_PREFIX` で接頭辞を変更できます。
 - 投稿の ON/OFF にかかわらず、同じ受信サーバーへ `/test/results/日付` で転送し、Cloudflare D1 の `test_results` に格納します。本番結果・本番投稿予約とは分離します。受信サーバー未設定時はローカル結果を残し、転送失敗として扱います。
 - テスト投稿の予約は `test_claims` に日付・GitHub run ID（attempt を含まない）・種別で記録。同じ workflow の Re-run では再投稿せず、明示的な新規 Run workflow では同じ日付でも投稿テストが可能です。テスト結果は run ID と attempt ごとに保存します。
 - 手動復旧や単独 `finalize.mjs` は画像生成と結果転送のみで、公開投稿はしません。JSON の `mode` / `testPublishRequested` と Job Summary で実行種別を確認できます。
@@ -80,7 +80,16 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 
 Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
 
-Secrets: `X_WEB_BEARER`, `X_AUTH_TOKEN`, `X_CSRF_TOKEN`, `RESULT_SERVER_TOKEN`。以前共有された認証情報は含めていません。漏洩済みセッションは無効化し、許可された新しい認証情報を使用してください。受信サーバーに X の認証情報を送信しません。
+Secrets:
+
+| Secret | 用途 |
+|---|---|
+| `X_WEB_BEARER` | 共通の Web API Bearer |
+| `X_SEARCH_AUTH_TOKEN` / `X_SEARCH_CSRF_TOKEN` | 検索用アカウントの同一セッションの認証情報 |
+| `X_POST_AUTH_TOKEN` / `X_POST_CSRF_TOKEN` | 投稿用アカウントの同一セッションの認証情報（画像アップロード含む） |
+| `RESULT_SERVER_TOKEN` | 受信サーバー認証 |
+
+旧 `X_AUTH_TOKEN` / `X_CSRF_TOKEN` は検索専用の互換設定です。新しい検索用の2項目が両方未設定の場合に限り使用します。投稿用は必ず明示的に設定し、同一アカウントで運用する場合も同じ値を投稿用 Secrets に登録してください。投稿設定が不足・不正な場合、検索・集計・転送は継続しますが、投稿は停止し実行失敗として記録します。投稿拒否やレート制限を受けても他方のアカウントで再試行しません。以前共有された認証情報は含めていません。漏洩済みセッションは無効化し、許可された新しい認証情報を使用してください。受信サーバーに X の認証情報を送信しません。
 
 ## ローカル
 

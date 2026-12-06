@@ -1,7 +1,7 @@
 import {jstDay} from './collector.mjs';
 import {render} from './render.mjs';
 import {discoverDefinition} from './definitions.mjs';
-import {SearchClient} from './search.mjs';
+import {credentialsFor,authHeaders} from './auth.mjs';
 import {Publisher} from './publish.mjs';
 import {deliver} from './delivery.mjs';
 import {saveReport,publishOnce,canPublishTop} from './report.mjs';
@@ -10,10 +10,9 @@ import {csvFor} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
 export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>{
-  const {definition,postDefinition,postError}=await discoverDefinition(fetch,true,c);
+  const {postDefinition,postError}=await discoverDefinition(fetch,true,c);
   if(!postDefinition)throw Error(postError||'Missing post definition');
-  const client=new SearchClient(definition,{bearer:process.env.X_WEB_BEARER,authToken:process.env.X_AUTH_TOKEN,csrfToken:process.env.X_CSRF_TOKEN});
-  return new Publisher(postDefinition,client.headers,c);
+  return new Publisher(postDefinition,authHeaders(credentialsFor('post')),c);
 },today=jstDay(),wait}={}) {
   c=isolateTest({...c},report.mode);
   if(report.mode==='test'&&report.testPublishRequested!==true)c.publish=false;
