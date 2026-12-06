@@ -5,9 +5,10 @@ import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
 import {claim,deliver} from '../src/delivery.mjs';
 const schema=readFileSync(new URL('../worker/migrations/0001_initial.sql',import.meta.url),'utf8');
+const compactSchema=readFileSync(new URL('../worker/migrations/0002_compact_rankings.sql',import.meta.url),'utf8');
 const day='2026-12-06';
 function fixture(){
- const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema);
+ const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema+compactSchema);
  let failBatch=false,failR2=false;
  const DB={prepare(query){return {query,params:[],bind(...params){return {...this,params}},async first(){return sql.prepare(query).get(...this.params)??null},async run(){return {meta:sql.prepare(query).run(...this.params)}}}},async batch(statements){sql.exec('BEGIN');try{for(const [i,s] of statements.entries()){if(failBatch&&i===1)throw Error('simulated DB failure');sql.prepare(s.query).run(...s.params);}sql.exec('COMMIT');}catch(e){sql.exec('ROLLBACK');throw e;}}};
  const objects=new Map();const FILES={async put(key,value,opts){if(failR2)throw Error('simulated R2 failure');objects.set(key,{value:Buffer.from(value),opts});},async head(key){return objects.get(key)??null;}};
@@ -24,7 +25,8 @@ test('Cloudflare API is compatible with existing sender; separates all eight tab
  const j=payload();await deliver(c,j.report,{csv:j.csv,png:Buffer.from(j.png,'base64')},j.runId,f.fetcher);
  assert.equal(f.sql.prepare('SELECT count(*) n FROM test_rankings').get().n,12);assert.equal(f.sql.prepare('SELECT count(*) n FROM rankings').get().n,0);
  assert.equal(f.sql.prepare('SELECT post_id FROM test_posts WHERE kind=\'winner\'').get().post_id,'123');assert.equal(f.sql.prepare('SELECT count(*) n FROM test_claims').get().n,2);
- const row=f.sql.prepare('SELECT * FROM test_results').get();assert.ok(row.png_key.startsWith('test/'));assert.ok(f.objects.get(row.png_key).value.equals(Buffer.from(j.png,'base64')));
+ const stored=f.sql.prepare('SELECT * FROM test_rankings WHERE rank=2').get();assert.deepEqual({...stored},{day,run_id:j.runId,user_id:'101',post_id:'201',rank:2,username:'u1',display_name:'名前1',elapsed_ms:1});
+ const row=f.sql.prepare('SELECT * FROM test_results').get();assert.deepEqual(JSON.parse(f.objects.get(row.report_key).value.toString()),j.report);assert.ok(row.png_key.startsWith('test/'));assert.ok(f.objects.get(row.png_key).value.equals(Buffer.from(j.png,'base64')));
  const live=payload('live','live-1');assert.equal((await f.send('results/'+day,'PUT',live)).status,201);assert.equal(f.sql.prepare('SELECT count(*) n FROM rankings').get().n,12);assert.equal(f.sql.prepare('SELECT count(*) n FROM posts').get().n,2);assert.equal(f.sql.prepare('SELECT count(*) n FROM claims').get().n,1);
  assert.equal((await f.send('health')).status,200);
  }finally{f.sql.close();}
@@ -43,3 +45,22 @@ test('concurrent duplicate claims and competing snapshots have one accepted winn
  const route='claims/'+day+'/winner';const replies=await Promise.all([f.send(route,'POST',{runId:'a'}),f.send(route,'POST',{runId:'b'})]);assert.deepEqual(replies.map(r=>r.status).sort(),[201,409]);
  const j=payload(),route2='test/results/'+day;const results=await Promise.all([f.send(route2,'PUT',j),f.send(route2,'PUT',{...j,csv:'other'})]);assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);const r=f.sql.prepare('SELECT csv_key FROM test_results').get();assert.equal(f.objects.get(r.csv_key).value.toString(),results[0].status===201?j.csv:'other');
  }finally{f.sql.close();}});
+
+test('compact D1 migration preserves existing live and test rankings and indexes',()=>{
+ const sql=new DatabaseSync(':memory:');try{
+  sql.exec('PRAGMA foreign_keys=ON;'+schema);
+  for(const prefix of ['', 'test_']){
+   sql.prepare(`INSERT INTO ${prefix}results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(day,'old-1','digest',1,1,1,1,null,'report','csv',null,'2026-12-06T00:00:00Z');
+   sql.prepare(`INSERT INTO ${prefix}rankings VALUES (?,?,?,?,?,?,?,?,?,?)`).run(day,'old-1','100','200',1,'u','名前',-5,5,'03:33:59.995');
+  }
+  sql.exec(compactSchema);
+  for(const prefix of ['', 'test_']){
+   const table=prefix+'rankings';
+   assert.deepEqual(sql.prepare(`PRAGMA table_info(${table})`).all().map(row=>row.name),['day','run_id','user_id','post_id','rank','username','display_name','elapsed_ms']);
+   assert.deepEqual({...sql.prepare(`SELECT * FROM ${table}`).get()},{day,run_id:'old-1',user_id:'100',post_id:'200',rank:1,username:'u',display_name:'名前',elapsed_ms:-5});
+   const indexes=sql.prepare(`PRAGMA index_list(${table})`).all().map(row=>row.name);
+   assert.ok(indexes.includes(table+'_rank'));assert.ok(indexes.includes(table+'_user'));
+  }
+  assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
+ }finally{sql.close();}
+});

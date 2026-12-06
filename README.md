@@ -196,7 +196,7 @@ curl --fail-with-body -H "Authorization: Bearer $RESULT_SERVER_TOKEN" \
 | 本番 | テスト | 内容 |
 |---|---|---|
 | results | test_results | 日付・実行ID・参加者数・検索完了状態・R2キー・受信日時 |
-| rankings | test_rankings | 参加者単位の順位・投稿ID・ユーザーID・時刻・時間差 |
+| rankings | test_rankings | 参加者単位の順位・投稿ID・ユーザーID・符号付き時間差（時刻・絶対時間差は復元可能） |
 | posts | test_posts | winner / top の投稿状態・投稿ID・詳細 |
 | claims | test_claims | 投稿の重複防止予約（テストは実行スコープ別） |
 

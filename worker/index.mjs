@@ -41,8 +41,8 @@ async function store(env,j,day,mode){
  // Finish R2 before committing the D1 index; never expose a row with missing objects.
  await Promise.all([env.FILES.put(reportKey,report,{httpMetadata:{contentType:'application/json; charset=utf-8'}}),env.FILES.put(csvKey,j.csv,{httpMetadata:{contentType:'text/csv; charset=utf-8'}}),...(png?[env.FILES.put(pngKey,png,{httpMetadata:{contentType:'image/png'}})]:[])]);
  const statements=[db.prepare(`INSERT INTO ${p}results VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(day,j.runId,digest,r.ranking.length,int(r.validPosts),int(r.pages),r.paginationExhausted===true?1:0,str(r.stopReason),reportKey,csvKey,pngKey,new Date().toISOString())];
- // 10 rows × 10 bound parameters = 100, D1's per-statement limit.
- for(let i=0;i<r.ranking.length;i+=10){const rows=r.ranking.slice(i,i+10);statements.push(db.prepare(`INSERT INTO ${p}rankings VALUES ${rows.map(()=>'(?,?,?,?,?,?,?,?,?,?)').join(',')}`).bind(...rows.flatMap(row=>[day,j.runId,row.userId,row.id,row.rank,str(row.username),str(row.displayName),row.elapsedMs,row.distanceMs,str(row.timeJst)])));}
+ // 10 rows × 8 bound parameters = 80, below D1's per-statement limit.
+ for(let i=0;i<r.ranking.length;i+=10){const rows=r.ranking.slice(i,i+10);statements.push(db.prepare(`INSERT INTO ${p}rankings (day,run_id,user_id,post_id,rank,username,display_name,elapsed_ms) VALUES ${rows.map(()=>'(?,?,?,?,?,?,?,?)').join(',')}`).bind(...rows.flatMap(row=>[day,j.runId,row.userId,row.id,row.rank,str(row.username),str(row.displayName),row.elapsedMs])));}
  for(const kind of ['winner','top']){const value=r.publication?.[kind];if(value===undefined)continue;const state=typeof value==='string'?value:str(value?.state)||'unknown';statements.push(db.prepare(`INSERT INTO ${p}posts VALUES (?,?,?,?,?,?)`).bind(day,j.runId,kind,state,str(value?.id),JSON.stringify(value)));}
  try{await db.batch(statements);}catch(e){const prev=await get();if(prev)return prev.digest===digest?json(200,{alreadyStored:true,table:p+'results'}):json(409,{error:'snapshot_conflict'});throw e;}
  return json(201,{table:p+'results'});
