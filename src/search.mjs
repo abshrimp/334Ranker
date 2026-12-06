@@ -30,6 +30,23 @@ export function parsePage(body){
  }
  return {rows,next:terminated?null:bottoms.at(-1)??null};
 }
+// Bounded diagnostics: never record headers, URLs, bodies or arbitrary error messages.
+class SearchResponseError extends Error {
+ constructor(kind,codes=[]){super('Search response '+kind);this.kind=kind;this.codes=codes;}
+}
+function errorCodes(body){
+ return [...new Set((Array.isArray(body?.errors)?body.errors:[]).slice(0,20).flatMap(e=>{
+  const code=e?.code??e?.extensions?.code;
+  return Number.isSafeInteger(code)&&code>=0&&code<=999999?[code]:[];
+ }))];
+}
+function searchDiagnostic(e){
+ if(e instanceof SearchError)return {kind:'http-error',httpStatus:e.status};
+ if(e instanceof SearchResponseError)return {kind:e.kind,httpStatus:200,...(e.codes.length?{graphqlCodes:e.codes}:{})};
+ if(e?.name==='TimeoutError'||e?.name==='AbortError')return {kind:'timeout'};
+ if(e instanceof TypeError)return {kind:'network-or-processing-error'};
+ return {kind:'request-failed'};
+}
 export class SearchError extends Error{
  constructor(status,retryAfter){super(`Search HTTP ${status}${retryAfter?' (retry-after: '+retryAfter+')':''}; stopped`);this.status=status;this.retryAfter=retryAfterMs(retryAfter);}
 }
@@ -46,14 +63,17 @@ export class SearchClient{
   if(Object.keys(this.d.fieldToggles??{}).length)u.searchParams.set('fieldToggles',JSON.stringify(this.d.fieldToggles));
   const r=await this.fetcher(u,{method:'GET',headers:this.headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
   if(!r.ok)throw new SearchError(r.status,r.headers.get('retry-after'));
-  if(!(r.headers.get('content-type')??'').includes('application/json'))throw Error('Unexpected response type; stopped');
-  return parsePage(await r.json());
+  if(!(r.headers.get('content-type')??'').includes('application/json'))throw new SearchResponseError('non-json-response');
+  let body;try{body=await r.json();}catch{throw new SearchResponseError('invalid-json');}
+  if(body?.errors?.length)throw new SearchResponseError('graphql-error',errorCodes(body));
+  if(!Array.isArray(body?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions))throw new SearchResponseError('missing-timeline');
+  return parsePage(body);
  }
  async search(day,maxPages=30,options={}){
   if(!Number.isInteger(maxPages)||maxPages<1||maxPages>50)throw Error('MAX_PAGES must be 1–50');
   const query=options.query??searchQuery(day),rows=[],seen=new Set();let cursor=null;
   for(let i=0;i<maxPages;i++){
-   let p;try{p=await retry(()=>this.page(query,cursor,options),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs})}catch(e){if(!options.keepPartial)throw e;return {rows,pages:i,exhausted:false,reason:e.status?`http-${e.status}`:"request-failed"}}rows.push(...p.rows);
+   let p;try{p=await retry(()=>this.page(query,cursor,options),{attempts:options.readAttempts??1,baseMs:options.retryBaseMs,maxDelayMs:options.retryMaxDelayMs})}catch(e){if(!options.keepPartial)throw e;return {rows,pages:i,exhausted:false,reason:e.status?`http-${e.status}`:"request-failed",diagnostic:searchDiagnostic(e)}}rows.push(...p.rows);
    if(options.onPage)await options.onPage({rows,pages:i+1,exhausted:false,reason:'in-progress'});
    if(!p.next)return {rows,pages:i+1,exhausted:true};
    if(seen.has(p.next))return {rows,pages:i+1,exhausted:false,reason:'repeated-cursor'};

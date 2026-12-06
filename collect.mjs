@@ -43,13 +43,13 @@ try {
   const searchStarted=Date.now();
   const cutoff=historical?scheduled:searchStarted;
   const publication={winner:c.publish&&!publisher?{state:'review_required',reason:postError}:'disabled',top:'disabled'};
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
   const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c)+(historical?` until_time:${Math.ceil((cutoff+1)/1000)}`:''),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});
   report=makeReport(result);
   await saveReport(c,report);
-  if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed');}
+  if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(publisher&&result.exhausted&&report.ranking.length){
     const winner=report.ranking[0];
     if(!await publishOnce(c,report,'winner',()=>publisher.post(publicationText(c,`${c.winnerText}\nhttps://x.com/i/web/status/${winner.id}`))))failed=true;
