@@ -13,6 +13,32 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 - 検索途中で拒否されたり上限に達したりした場合、部分結果を保存しますが投稿しません。検索失敗時は HTTP ステータス、GraphQL の数値エラーコード、レスポンス形式の異常等を分類し、ログと結果 JSON に記録します。認証情報やレスポンス本文は記録しません。優勝者の投稿失敗後も、有効な集計があれば画像付き投稿を独立して試みます。ただし X の 401 / 403 / 429 では以後の X 投稿を停止します。公開投稿の自動再送はせず、同日・同種別の予約により重複を防ぎます。PNG の生成・保存は継続します。
 - JSON / CSV / HTML / PNG を Artifacts に保存。設定されていれば JSON / CSV / PNG を HTTPS で別サーバーへ転送します。
 
+## 外部 cron（cron-job.org）
+
+GitHub の定期実行は `GITHUB_CRON_ENABLED`（既定 true）で切り替えます。false の場合は schedule イベントの収集ジョブだけがスキップされ、手動テストと外部起動は引き続き利用できます。
+
+1. GitHub の fine-grained personal access token を作成し、対象をこのリポジトリだけに限定し、Repository permissions の Actions を Read and write に設定します。有効期限を設定し、期限前に更新してください。トークンをコード・URL・公開ログに記載しないでください。
+2. cron-job.org で毎日 03:00、タイムゾーン Asia/Tokyo、HTTP POST のジョブを作成します。
+3. URL: `https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/dispatches`
+4. Advanced のヘッダーに `Authorization: Bearer <GitHub PAT>`、`Accept: application/vnd.github+json`、`Content-Type: application/json`、`X-GitHub-Api-Version: 2022-11-28` を設定します。
+5. Request body を以下の JSON に設定します（PR を main にマージしてから運用してください）。
+
+```json
+{"ref":"main","inputs":{"mode":"scheduled"}}
+```
+
+`scheduled` は当日の本番集計で、day と recovery_run_id は空欄にします。公開投稿は `PUBLISH_ENABLED=true` の場合のみ有効で、`ALLOW_MANUAL_PUBLISH` は不要です。手動の live と test の投稿条件は従来どおりです。
+
+切り替え前に API 受付と Actions の実行結果を確認してください。テスト用の API 本文は `{"ref":"main","inputs":{"mode":"test","test_publish":false}}` です。外部ジョブを有効にしたら、二重起動を避けるため GitHub 側を無効にします。
+
+```bash
+gh variable set GITHUB_CRON_ENABLED --body false
+# GitHub の定期実行に戻す場合は先に外部ジョブを停止する
+gh variable set GITHUB_CRON_ENABLED --body true
+```
+
+API の成功は起動受付を示すだけで、収集や投稿の成功・ランナーの即時割当を保証しません。Actions の結果を確認してください。重複起動は直列化され、同日の公開投稿は D1 の予約で重複を防ぎますが、収集そのものは複数回実行され得ます。
+
 ## 手軽な取得テスト（手動実行）
 
 GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`（初期選択）のまま実行します。`day` は空欄で構いません。日本時間の前日を自動選択します。例えば 2026-12-07 02:00 JST の実行では 2026-12-06 の 03:34:00.000〜03:34:59.999（両端を含む）を集計します。検索の開始側に余裕を設けても、それ以前の投稿は集計しません。基準時刻・開始オフセット・終了オフセット・待機オフセットは本番と共通の環境変数に従います。`SEARCH_WAIT_MS` は `SEARCH_END_OFFSET_MS` より大きく設定してください。既存の GitHub Actions Variables に旧値が設定されている場合は更新が必要です。
@@ -23,7 +49,7 @@ GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`�
 - 投稿の ON/OFF にかかわらず、同じ受信サーバーへ `/test/results/日付` で転送し、Cloudflare D1 の `test_results` に格納します。本番結果・本番投稿予約とは分離します。受信サーバー未設定時はローカル結果を残し、転送失敗として扱います。
 - テスト投稿の予約は `test_claims` に日付・GitHub run ID（attempt を含まない）・種別で記録。同じ workflow の Re-run では再投稿せず、明示的な新規 Run workflow では同じ日付でも投稿テストが可能です。テスト結果は run ID と attempt ごとに保存します。
 - 手動復旧や単独 `finalize.mjs` は画像生成と結果転送のみで、公開投稿はしません。JSON の `mode` / `testPublishRequested` と Job Summary で実行種別を確認できます。
-- 本番 cron は従来どおり `mode: live` で動きます。手動で通常実行する場合のみ `mode: live` を選んでください。定期実行との重複を避けるため同じ concurrency グループを使用します。
+- 本番 cron と外部定期実行（`mode: scheduled`）は内部で `mode: live` として動きます。手動で通常実行する場合は `mode: live` を選んでください。収集ジョブは共通の concurrency グループで直列化します。
 - 過去の投稿は検索インデックスが更新されている可能性があり、リアルタイムの検索反映速度や当日の取得結果の再現性を保証するテストではありません。過去日の検索可能範囲は X 側に依存します。
 
 ローカルの場合（事前に認証情報を設定）:
@@ -75,6 +101,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | IMAGE_SCALE | 3 | PNG の解像度倍率 |
 | ARTIFACT_RETENTION_DAYS | 30 | Artifacts 保持日数 |
 | RESULT_SERVER_URL | 空 | HTTPS 受信サーバーのベース URL |
+| GITHUB_CRON_ENABLED | true | GitHub schedule の収集ジョブを有効化（外部・手動は影響なし） |
 | PUBLISH_ENABLED | false | X への投稿を有効化 |
 | ALLOW_MANUAL_PUBLISH | false | 手動 live 実行時にも投稿を許可 |
 | WINNER_TEXT | Today's winner | 優勝者投稿文 |
@@ -82,7 +109,7 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | X_MEDIA_UPLOAD_URL | https://upload.x.com/i/media/upload.json | 許可された画像アップロード URL |
 | MEDIA_CHUNK_BYTES | 1048576 | APPEND の分割サイズ（バイト、最大5242880） |
 
-Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
+Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`GITHUB_CRON_ENABLED=false` で定期収集ジョブをスキップできます。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
 
 Secrets:
 

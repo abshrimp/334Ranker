@@ -5,11 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = past date; live = normal run; diagnose = public HTTP connectivity only'
+        description: 'test = past date; live = manual run; scheduled = external daily trigger; diagnose = public HTTP connectivity only'
         type: choice
         options:
           - test
           - live
+          - scheduled
           - diagnose
         default: test
       test_publish:
@@ -36,9 +37,6 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: collect-334
-  cancel-in-progress: false
 env:
   TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
   SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
@@ -73,7 +71,7 @@ env:
   MEDIA_CHUNK_BYTES: ${{ vars.MEDIA_CHUNK_BYTES || '1048576' }}
   TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
   TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
-  PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
+  PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'scheduled') || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
 jobs:
   diagnose:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' }}
@@ -150,7 +148,11 @@ jobs:
             echo 'Unexpected HTTP status; stopped.'
           fi
   collect:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'diagnose' }}
+    # A disabled GitHub schedule never allocates a runner or enters the collect lock.
+    if: ${{ (github.event_name == 'schedule' && (vars.GITHUB_CRON_ENABLED || 'true') == 'true') || (github.event_name == 'workflow_dispatch' && inputs.mode != 'diagnose' && (inputs.mode != 'scheduled' || (inputs.day == '' && inputs.recovery_run_id == ''))) }}
+    concurrency:
+      group: collect-334
+      cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
     env:
@@ -199,7 +201,7 @@ jobs:
           X_POST_CSRF_TOKEN: ${{ secrets.X_POST_CSRF_TOKEN }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
-          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'live' }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
           TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
         run: node collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
