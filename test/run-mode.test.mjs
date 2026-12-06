@@ -7,7 +7,8 @@ test('02:00 JST test defaults to previous JST day and skips both waits',()=>{
  const r=selectRun(c,[],{RUN_MODE:'test'},now);
  assert.equal(r.day,'2026-12-06');assert.equal(r.replay,true);
  assert.equal(r.target,Date.parse('2026-12-06T03:34:00.000+09:00'));
- assert.equal(r.scheduled,Date.parse('2026-12-06T03:34:10.000+09:00'));
+ assert.equal(r.scheduled,Date.parse('2026-12-06T03:35:01.000+09:00'));
+ assert.equal(r.cutoff,Date.parse('2026-12-06T03:34:59.999+09:00'));
 });
 test('explicit date and environment offset, including year rollover',()=>{
  assert.equal(selectRun(c,['--test','2026-12-05'],{},now).day,'2026-12-05');
@@ -16,7 +17,8 @@ test('explicit date and environment offset, including year rollover',()=>{
 });
 test('test today after target is a fixed replay; unfinished window is rejected',()=>{
  assert.throws(()=>selectRun(c,['--test','2026-12-07'],{},now),/has not ended/);
- assert.equal(selectRun(c,['--test','2026-12-07'],{},Date.parse('2026-12-07T03:34:10+09:00')).replay,true);
+ assert.throws(()=>selectRun(c,['--test','2026-12-07'],{},Date.parse('2026-12-07T03:35:00.999+09:00')),/has not ended/);
+ assert.equal(selectRun(c,['--test','2026-12-07'],{},Date.parse('2026-12-07T03:35:01+09:00')).replay,true);
 });
 test('test defaults to no posting but keeps receiver configuration',()=>{
  const conf=settings({PUBLISH_ENABLED:'true',RESULT_SERVER_URL:'https://example.test',RESULT_SERVER_TOKEN:'test'});
@@ -63,4 +65,15 @@ test('test without receiver records failure but still renders',async()=>{
  const {finalize}=await import('../src/finalize.mjs');const fs=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
  const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-delivery-'));
  try{const report={mode:'test',day:'2026-12-06',ranking:[],paginationExhausted:true,runId:'test'};const result=await finalize(report,{...settings({}),output},{renderFn:async()=>({data:Buffer.from('png'),png:'mock.png'})});assert.equal(result.failed,true);assert.equal(report.delivery.state,'failed');assert.equal(report.render.state,'ready');}finally{await fs.rm(output,{recursive:true,force:true});}
+});
+
+test('live delays and historical replays preserve the same fixed cutoff',()=>{
+ const date='2026-12-07',late=Date.parse(date+'T03:36:00+09:00');
+ const live=selectRun(c,[date],{RUN_MODE:'live'},late),replay=selectRun(c,['--test',date],{},late);
+ assert.equal(live.scheduled,Date.parse(date+'T03:35:01.000+09:00'));
+ assert.equal(live.cutoff,Date.parse(date+'T03:34:59.999+09:00'));
+ assert.equal(replay.cutoff,live.cutoff);
+ assert.throws(()=>selectRun(settings({SEARCH_WAIT_MS:'10000'}),[date],{RUN_MODE:'live'},late),/SEARCH_WAIT_MS must be greater/);
+ const custom=selectRun(settings({SEARCH_WAIT_MS:'8000',SEARCH_END_OFFSET_MS:'6999'}),[date],{RUN_MODE:'live'},late);
+ assert.equal(custom.cutoff,custom.target+6999);assert.equal(custom.scheduled,custom.target+8000);
 });

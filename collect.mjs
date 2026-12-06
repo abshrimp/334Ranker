@@ -12,7 +12,7 @@ import {finalize} from './src/finalize.mjs';
 import {selectRun,isolateTest,publicationText,publicationDateAllowed} from './src/run-mode.mjs';
 
 const c=settings(), args=process.argv.slice(2);
-const {mode,day,target,scheduled,replay}=selectRun(c,args);
+const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
 console.log(`Run mode: ${mode}; target JST date: ${day}${replay?' (no scheduled wait)':''}`);
 const collectOnly=args.includes('--collect-only');
@@ -23,7 +23,7 @@ let report,publisher,failed=false;
 try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},jstDay())?'not current JST day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
-  report={...rankLive(day,[],target,scheduled,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication:{winner:'disabled',top:'disabled'},...(publishProblem?{publicationError:publishProblem}:{})};
+  report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication:{winner:'disabled',top:'disabled'},...(publishProblem?{publicationError:publishProblem}:{})};
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
@@ -48,7 +48,6 @@ try {
   if(!historical&&Date.now()>scheduled)console.warn(`Search preparation finished ${Date.now()-scheduled} ms after planned time`);
   if(!historical)await waitUntil(scheduled);
   const searchStarted=Date.now();
-  const cutoff=historical?scheduled:searchStarted;
   const publication={winner:c.publish&&!publisher?{state:'review_required',reason:postError}:'disabled',top:'disabled'};
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadataComparison,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});

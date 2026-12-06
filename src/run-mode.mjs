@@ -10,10 +10,11 @@ export function selectRun(c,args=[],env=process.env,now=Date.now()){
   const daysAgo=Number(env.TEST_DAYS_AGO||'1');
   if(mode==='test'&&(!Number.isSafeInteger(daysAgo)||daysAgo<0||daysAgo>3650))throw Error('Invalid TEST_DAYS_AGO');
   const day=supplied[0]||(mode==='test'?jstDay(now-daysAgo*86400000):jstDay(now));
-  const target=targetFor(day,c),scheduled=target+c.waitMs;
+  const target=targetFor(day,c),scheduled=target+c.waitMs,cutoff=target+c.endMs;
+  if(scheduled<=cutoff)throw Error('SEARCH_WAIT_MS must be greater than SEARCH_END_OFFSET_MS');
   if(mode==='test'&&now<scheduled)throw Error('Test target window has not ended (JST)');
   const replay=mode==='test'||day<jstDay(now);
-  return {mode,day,target,scheduled,replay};
+  return {mode,day,target,scheduled,cutoff,replay};
 }
 
 // Test opt-in is independent of live posting, and cannot be re-enabled by finalization.

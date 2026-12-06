@@ -28,3 +28,9 @@ test('latest eligible post per user wins regardless of order; same millisecond c
  assert.equal(r.ranking[2].id,same.id);
  assert.equal(r.validPosts,7);
 });
+
+test('full minute window includes 03:34:59.999 and excludes 03:35:00.000 and later',()=>{
+ const r=rankLive(day,[row(-11,1),row(-10,2),row(0,3),row(10001,4),row(59999,5),row(60000,6),row(61000,7)],t,t+c.endMs,c);
+ assert.deepEqual(r.ranking.map(x=>x.elapsedMs),[0,-10,10001,59999]);
+ assert.equal(r.participants,4);assert.equal(r.cutoff,new Date(t+59999).toISOString());
+});

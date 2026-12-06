@@ -43,7 +43,8 @@ env:
   TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
   SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
   PREPARE_BEFORE_MS: ${{ vars.PREPARE_BEFORE_MS || '40000' }}
-  SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '10000' }}
+  SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '61000' }}
+  SEARCH_END_OFFSET_MS: ${{ vars.SEARCH_END_OFFSET_MS || '59999' }}
   KEYWORD: ${{ vars.KEYWORD || '334' }}
   TOP_N: ${{ vars.TOP_N || '30' }}
   SPECIAL_RESULT_MS: ${{ vars.SPECIAL_RESULT_MS || '334' }}

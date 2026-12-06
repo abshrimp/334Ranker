@@ -4,9 +4,9 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 
 ## 実行フロー
 
-- GitHub Actions の cron は `0 18 * * *` (03:00 JST)。単一の macOS 26 (Apple Silicon) ジョブで環境準備を行い、検索予定の `PREPARE_BEFORE_MS` 前 (既定03:33:30 JST) に定義取得を開始し、検索直前に `TARGET_TIME + SEARCH_WAIT_MS` (既定 03:34:10.000) まで待機。起動・準備が遅れた場合は即時に開始して遅延をログに残します。GitHub のスケジュールには遅延があり、正確な起動・実行時刻は保証されません。
+- GitHub Actions の cron は `0 18 * * *` (03:00 JST)。単一の macOS 26 (Apple Silicon) ジョブで環境準備を行い、検索予定の `PREPARE_BEFORE_MS` 前 (既定03:34:21 JST) に定義取得を開始し、検索直前に `TARGET_TIME + SEARCH_WAIT_MS` (既定 03:35:01.000) まで待機。起動・準備が遅れた場合は即時に開始して遅延をログに残します。GitHub のスケジュールには遅延があり、正確な起動・実行時刻は保証されません。
 - Query ID と Feature 値は毎回、Playwright の新規 Chrome コンテキストで検索用アカウントの認証済みセッションを利用し、通常のページ読み込みを行い、document.scripts と初期 Feature 状態（必要に応じて inline literal）を読み取り、現在の公開 main.js を Node.js で静的解析します。ブラウザ子プロセスには検索用 auth_token / ct0 のみを渡し、投稿用・受信サーバー用の認証情報は渡しません。セッションは永続化せず、アクセス拒否・ログイン要求時は停止します。アクセス拒否・チャレンジ・定義不足時は停止し、別手段への自動切替は行いません。必要な定義が足りない場合は停止します。現在の操作メタデータに宣言された Feature のうち真偽値を取得できないものは `false` で補完し、補完したキーをログに出力します。取得できた実際の真偽値を優先します。Field Toggle は既知の検索用設定値を優先し、未知の項目は `false` で補完してログに記録します。SearchTimeline は GET パラメータ、CreateTweet は POST 本文の `fieldToggles` に指定します。CreateTweet の追加 Field Toggle の実通信は未検証です。不正な定義は引き続き拒否します。
-- 検索クエリは `"334" since_time:<開始時刻の秒切り捨て> -filter:retweets`。下限は既定 03:33:59.990、上限は初回検索開始時刻（含む）。ミリ秒の境界は Snowflake ID から復元してローカルで判定します。初回検索開始後に生成された投稿は除外します。
+- 検索クエリは `"334" since_time:<開始時刻の秒切り捨て> -filter:retweets`。下限は既定 03:33:59.990、上限は `TARGET_TIME + SEARCH_END_OFFSET_MS`（既定 03:34:59.999、含む）。ミリ秒の境界は Snowflake ID から復元してローカルで判定します。検索開始が遅れても上限は固定です。
 - 本文の完全一致、リポスト除外、投稿 ID 重複除外、ユーザー ID ごとの最も遅い有効投稿の選択（同一ミリ秒なら投稿 ID が大きい方）を行います。`abs(投稿時刻−基準時刻)` の昇順。同距離は同順位 (1, 2, 2, 4)。同順位の表示順は早い時刻、次に ID 昇順。引用対象が同率 1 位なら先頭の 1 件。
 - ページネーションが正常終了した時点の集計で 1 位を決定し、`Today's winner` と投稿 URL を含む投稿を作成。検索インデックスの遅延・検索漏れは残り、真の 1 位を保証するものではありません。
 - 同じ macOS ジョブ内で、追加のランナー起動や中間 Artifacts 転送を行わず、HTML を描画して PNG を生成し、`Today's top 30` と画像付き投稿を作成します。添付 HTML の列幅・行高・同順位・メダル・0.334 秒/334 位特別行の仕様を採用し、提供された CSS を `templates/ranking.css` に反映。投稿元クライアントが SearchTimeline で取得できないため、画像は Rank / アイコン / Name / ID（@ユーザー名、取得不能時は —）/ Result [sec] の順に表示します。元の Source 列は画像から除外し、アバター失敗時は元HTML同様に画像要素を残します。
@@ -15,7 +15,7 @@ GitHub Actions で検索し、時刻差で順位付け、HTML を PNG に変換�
 
 ## 手軽な取得テスト（手動実行）
 
-GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`（初期選択）のまま実行します。`day` は空欄で構いません。日本時間の前日を自動選択します。例えば 2026-12-07 02:00 JST の実行では 2026-12-06 の 03:33:59.990〜03:34:10.000（両端を含む）を取得します。基準時刻・開始オフセット・待機オフセットは本番と共通の環境変数に従います。
+GitHub の `Actions → Collect 334 → Run workflow` を開き、`mode: test`（初期選択）のまま実行します。`day` は空欄で構いません。日本時間の前日を自動選択します。例えば 2026-12-07 02:00 JST の実行では 2026-12-06 の 03:33:59.990〜03:34:59.999（両端を含む）を取得します。基準時刻・開始オフセット・終了オフセット・待機オフセットは本番と共通の環境変数に従います。`SEARCH_WAIT_MS` は `SEARCH_END_OFFSET_MS` より大きく設定してください。既存の GitHub Actions Variables に旧値が設定されている場合は更新が必要です。
 
 - 定義の取得・検索・ページネーション・集計・macOS 上の PNG 生成・Artifacts 保存は通常と同じ処理です。ただし過去の時間窓を指定し、予定時刻までの待機は行いません。
 - `day` に `YYYY-MM-DD` を入力すれば別の日を指定できます。空欄時の遡及日数は `TEST_DAYS_AGO`（既定1）で調整できます。対象時間窓が未終了ならエラーにして停止します。
@@ -45,7 +45,8 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | TEST_DAYS_AGO | 1 | 手動テストで day が空欄の場合の JST 基準遡及日数 |
 | TARGET_TIME | 03:34:00.000 | 基準時刻 JST |
 | SEARCH_START_OFFSET_MS | -10 | 検索対象の開始オフセット |
-| SEARCH_WAIT_MS | 10000 | 検索開始までの待機オフセット |
+| SEARCH_WAIT_MS | 61000 | 基準時刻から検索開始までの待機オフセット |
+| SEARCH_END_OFFSET_MS | 59999 | 基準時刻から集計対象の終了までのオフセット（両端を含む） |
 | PREPARE_BEFORE_MS | 40000 | 検索開始の何 ms 前に最新定義を取得するか |
 | METADATA_TIMEOUT_MS | 20000 | ページ読み込み・定義待機それぞれの上限 (ms) |
 | METADATA_ATTEMPTS | 3 | Query ID が見つからない場合の定義取得回数（1〜5） |
