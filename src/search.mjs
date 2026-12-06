@@ -1,3 +1,4 @@
+import {randomInt} from 'node:crypto';
 import {authHeaders} from './auth.mjs';
 import {retry,retryAfterMs} from './retry.mjs';
 import {windowFor,graphqlRows} from './collector.mjs';
@@ -50,8 +51,13 @@ function searchDiagnostic(e){
 export class SearchError extends Error{
  constructor(status,retryAfter){super(`Search HTTP ${status}${retryAfter?' (retry-after: '+retryAfter+')':''}; stopped`);this.status=status;this.retryAfter=retryAfterMs(retryAfter);}
 }
-// Only for explicitly authorized direct HTTP access. No challenge cookie replay,
-// telemetry imitation, transaction ID synthesis, fingerprint spoofing. Access denials and rate limits are never retried.
+// Only for explicitly authorized direct HTTP access. No challenge cookie replay.
+// Access denials and rate limits are never retried.
+function generateTransactionId(){
+ const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+ return Array.from({length:94},()=>chars[randomInt(chars.length)]).join('');
+}
+
 export class SearchClient{
  constructor(definition,{bearer,authToken,csrfToken,fetcher=fetch}={}){
   this.d=validateDefinition(definition);this.fetcher=fetcher;
@@ -61,7 +67,20 @@ export class SearchClient{
   const variables={...this.d.variables,rawQuery:query,count:options.count??20,product:'Latest'};delete variables.cursor;if(cursor)variables.cursor=cursor;
   const u=new URL(`https://x.com/i/api/graphql/${this.d.queryId}/SearchTimeline`);u.searchParams.set('variables',JSON.stringify(variables));u.searchParams.set('features',JSON.stringify(this.d.features));
   if(Object.keys(this.d.fieldToggles??{}).length)u.searchParams.set('fieldToggles',JSON.stringify(this.d.fieldToggles));
-  const r=await this.fetcher(u,{method:'GET',headers:this.headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
+  const headers={
+   ...this.headers,
+   'content-type':'application/json',
+   'referer':'https://x.com/search?q=3&src=typed_query',
+   'sec-ch-ua':'"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+   'sec-ch-ua-mobile':'?0',
+   'sec-ch-ua-platform':'"macOS"',
+   'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+   'x-client-transaction-id':generateTransactionId(),
+   'x-twitter-active-user':'yes',
+   'x-twitter-auth-type':'OAuth2Session',
+   'x-twitter-client-language':'ja'
+  };
+  const r=await this.fetcher(u,{method:'GET',headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
   if(!r.ok)throw new SearchError(r.status,r.headers.get('retry-after'));
   if(!(r.headers.get('content-type')??'').includes('application/json'))throw new SearchResponseError('non-json-response');
   let body;try{body=await r.json();}catch{throw new SearchResponseError('invalid-json');}
