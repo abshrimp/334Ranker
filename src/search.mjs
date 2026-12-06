@@ -8,18 +8,6 @@ export function validateDefinition(d){
  if(d.fieldToggles!==undefined&&(!d.fieldToggles||typeof d.fieldToggles!=='object'||Array.isArray(d.fieldToggles)||Object.entries(d.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid SearchTimeline field toggles');
  return d;
 }
-export function definitionFromHar(har){
- const defs=[];
- for(const e of har?.log?.entries??[]){let u;try{u=new URL(e.request.url)}catch{continue}
-  const match=u.pathname.match(/^\/i\/api\/graphql\/([-_A-Za-z0-9]+)\/SearchTimeline$/);
-  if(u.origin!=='https://x.com'||!match||e.request.method!=='GET'||e.response.status!==200)continue;
-  const v=JSON.parse(u.searchParams.get('variables'));const features=JSON.parse(u.searchParams.get('features'));
-  if(v.product!=='Latest')continue;
-  // Export only known non-secret operation parameters, never headers or cookies.
-  defs.push(validateDefinition({operation:'SearchTimeline',queryId:match[1],variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:v.withGrokTranslatedBio??false,withQuickPromoteEligibilityTweetFields:v.withQuickPromoteEligibilityTweetFields??false},features}));
- }
- if(!defs.length)throw Error('No successful Latest SearchTimeline request in HAR');return defs.at(-1);
-}
 export function parsePage(body){
  const rows=graphqlRows(body), instructions=body.data.search_by_raw_query.search_timeline.timeline.instructions;
  const bottoms=[];let terminated=false;

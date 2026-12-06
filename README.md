@@ -151,15 +151,6 @@ node finalize.mjs results/YYYY-MM-DD.json
 
 `finalize.mjs` は画像生成後、当日・完全ページネーション・投稿許可・非空の集計・明示的なアクセス拒否なしの条件を満たす場合だけ画像付き投稿を試みます。レンダリング失敗時も設定済みの受信サーバーへの JSON/CSV 転送を試みます。
 
-HAR/JSON のオフライン集計（認証情報を読み出し・送信しない）:
-
-```sh
-node import.mjs YYYY-MM-DD search.har
-node render.mjs results/YYYY-MM-DD.json
-```
-
-オフライン集計も同じ基準時刻、開始オフセット、検索予定時刻の上限、絶対時間差の順位を適用します。`IMPORT_RENDER=true` で同時に画像生成できます。本文が含まれない HAR では集計できません。オフライン集計からの投稿は行いません。
-
 ### 元画像との一致
 
 - macOS の標準 `Apple Color Emoji` を順位アイコン・名前等のフォールバックに指定。GitHub Actions では `REQUIRE_APPLE_EMOJI=true` を設定し、実際の描画フォントを Chromium DevTools Protocol の `CSS.getPlatformFontsForNode` で確認します。Apple Color Emoji を使用できない場合はレンダリングを停止します。Linux ローカル実行では既定で代替絵文字を許容します。
@@ -262,15 +253,14 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 
 ## 制約と検証
 
-検索・投稿・画像アップロードは実際の X との通信未検証。提供 HAR には CreateTweet のリクエストとメディア metadata の通信はありますが、画像バイナリのアップロード通信そのものがありません。追加提供された画像アップロード通信に基づき INIT (202 JSON) → APPEND (204、本文なし) → FINALIZE (201 JSON、original_md5) に変更しました。提供された通信は JPEG のため PNG での実通信、複数セグメントの実通信は未検証です。リンクを含む投稿が引用表示されるかも未検証です。HTTP 拒否時は停止します。検索用アカウントと投稿用アカウントの Feature 値の差は未検証です。認証済みページへの Actions からのアクセスも未検証です。GitHub の実行遅延、検索反映遅延、検索漏れ、取得上限に留意してください。
+検索インデックスの反映遅延・取得上限、GitHub Actions の起動遅延、X 側の仕様変更に留意してください。アクセス拒否・レート制限時は停止します。検索用アカウントと投稿用アカウントの Feature 値が異なる場合や、画像アップロード・引用表示などの実動作は環境ごとに確認してください。
 
 
 ## 検証結果
 
 - Node.js のテスト (`npm test`)（定義取得、境界判定、途中保存、再試行、アクセス拒否時の停止、投稿の独立性、レンダリング障害、転送処理）。
 - Worker API の互換性、本番・テストの8テーブル分離、競合予約、R2/D1障害、再送を Node.js の SQLite 実体と R2 モックで検証（Cloudflare ランタイム自体は未検証）。
-- Linux の Chromium で 1767 × 2787 px のサンプル画像生成に成功。
-- macOS ランナー・Apple Color Emoji の実描画、GitHub Actions 実行、実際の X 検索と投稿は未検証。
+- 最新バージョンの定期実行・画像投稿は本番環境で確認してください。
 - バージョンは開発中 `0.1.0` に固定します。
 
 
@@ -285,7 +275,7 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 - `always()` で最終 Artifacts を保存し、アップロード失敗時は `-backup` を付けて別名で再試行。Job Summary で各ステージの状態を確認できます。
 - `workflow_dispatch` の `recovery_run_id` / `recovery_run_attempt` に以前の実行ID・試行番号を入力すると、その Artifacts から画像・転送を復旧できます。バックアップを使う場合は `recovery_backup` を有効にしてください。手動復旧では誤投稿を防ぐため公開投稿はしません。正常に完了した通常実行を自動再送しません。
 - 部分結果、レンダリング失敗、認証拒否、メディア失敗、投稿成否不明、保存失敗などは Job Summary と JSON に記録します。受信サーバーが利用不能なら、重複防止の予約ができないため公開投稿は行いません。
-- macOS/GitHub上での実行や実際のX通信は未検証です。フォント欠落や外部サービス長期停止時の画像投稿までの完走は保証できません。
+- フォント欠落や外部サービス長期停止時の画像投稿までの完走は保証できません。
 
 ### HAR 予備定義
 
