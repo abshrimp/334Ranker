@@ -21,17 +21,34 @@ export function parsePage(body){
 }
 // Bounded diagnostics: never record headers, URLs, bodies or arbitrary error messages.
 class SearchResponseError extends Error {
- constructor(kind,codes=[]){super('Search response '+kind);this.kind=kind;this.codes=codes;}
+ constructor(kind,details={}){super('Search response '+kind);this.kind=kind;this.details=details;}
 }
-function errorCodes(body){
- return [...new Set((Array.isArray(body?.errors)?body.errors:[]).slice(0,20).flatMap(e=>{
-  const code=e?.code??e?.extensions?.code;
-  return Number.isSafeInteger(code)&&code>=0&&code<=999999?[code]:[];
- }))];
+// Never emit raw error messages, paths, extensions or other response data.
+const errorCategories=[
+ ['authentication',/\b(?:unauthenticated|unauthorized|authentication|not logged in|invalid (?:access )?token|expired (?:session|token)|login required)\b/i],
+ ['access-denied',/\b(?:forbidden|permission denied|access denied|not authorized|not permitted|account suspended|account locked)\b/i],
+ ['rate-limit',/\b(?:rate[ _-]?limit(?:ed|ing)?|too many requests|resource exhausted)\b/i],
+ ['feature-validation',/\b(?:feature(?:s| switch(?:es)?)?|field[ _-]?toggle(?:s)?)\b/i],
+ ['query-validation',/\b(?:graphql[ _-]?(?:validation|parse)[ _-]?failed|bad[ _-]?user[ _-]?input|bad[ _-]?request|invalid (?:query|variable|argument|parameter)|missing (?:required )?(?:variable|argument|parameter)|validation error|cannot query field|unknown operation|persisted[ _-]?query[ _-]?not[ _-]?found)\b/i],
+ ['service-error',/\b(?:internal[ _-]?(?:server[ _-]?)?error|service[ _-]?unavailable|temporarily unavailable|over capacity|timeout)\b/i]
+];
+function graphqlDiagnostic(body){
+ const errors=Array.isArray(body?.errors)?body.errors:[],codes=new Set(),categories=new Set();
+ for(const e of errors.slice(0,20)){
+  for(const v of [e?.code,e?.extensions?.code]){
+   const n=typeof v==='string'&&/^\d{1,6}$/.test(v)?Number(v):v;
+   if(Number.isSafeInteger(n)&&n>=0&&n<=999999)codes.add(n);
+  }
+  const signals=[e?.code,e?.extensions?.code,e?.extensions?.classification,e?.kind,e?.message].filter(v=>typeof v==='string').map(v=>v.slice(0,2000).replace(/_/g,' '));
+  const matched=errorCategories.filter(([,pattern])=>signals.some(v=>pattern.test(v))).map(([category])=>category);
+  if(matched.length)for(const category of matched)categories.add(category);
+  else categories.add('unclassified');
+ }
+ return {graphqlErrorCount:errors.length,...(codes.size?{graphqlCodes:[...codes]}:{}),graphqlCategories:[...categories],hasData:body?.data!=null};
 }
 function searchDiagnostic(e){
  if(e instanceof SearchError)return {kind:'http-error',httpStatus:e.status};
- if(e instanceof SearchResponseError)return {kind:e.kind,httpStatus:200,...(e.codes.length?{graphqlCodes:e.codes}:{})};
+ if(e instanceof SearchResponseError)return {kind:e.kind,httpStatus:200,...e.details};
  if(e?.name==='TimeoutError'||e?.name==='AbortError')return {kind:'timeout'};
  if(e instanceof TypeError)return {kind:'network-or-processing-error'};
  return {kind:'request-failed'};
@@ -97,7 +114,7 @@ export class SearchClient{
   }
   if(!(r.headers.get('content-type')??'').includes('application/json'))throw new SearchResponseError('non-json-response');
   let body;try{body=await r.json();}catch{throw new SearchResponseError('invalid-json');}
-  if(body?.errors?.length)throw new SearchResponseError('graphql-error',errorCodes(body));
+  if(body?.errors?.length)throw new SearchResponseError('graphql-error',graphqlDiagnostic(body));
   if(!Array.isArray(body?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions))throw new SearchResponseError('missing-timeline');
   return parsePage(body);
  }
