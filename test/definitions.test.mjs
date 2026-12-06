@@ -104,13 +104,3 @@ test('observed SearchTimeline field toggles resolve to false and are sent in GET
  assert.throws(()=>new SearchClient({...d,fieldToggles:{withPayments:'false'}},{bearer:'mock',authToken:'mock',csrfToken:'mock'}),/field toggles/);
 });
 
-test('CreateTweet includes declared field toggles in a mocked request only',async()=>{
- const {Publisher}=await import('../src/publish.mjs');
- const d=extractDefinition(def(id,['flag_a'],['newToggle']).replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"'),{flag_a:true},'CreateTweet');
- const p=new Publisher(d,{}, {timeoutMs:1000},async(u,o)=>{
-  assert.deepEqual(JSON.parse(o.body).fieldToggles,{newToggle:false});
-  return new Response(JSON.stringify({data:{create_tweet:{tweet_results:{result:{rest_id:'123'}}}}}),{headers:{'content-type':'application/json'}});
- });
- assert.equal(await p.post('synthetic'), '123');
- assert.throws(()=>new Publisher({...d,fieldToggles:{newToggle:'false'}},{},{timeoutMs:1000}),/Invalid CreateTweet field toggles/);
-});

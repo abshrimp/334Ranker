@@ -1,7 +1,5 @@
 import {jstDay} from './collector.mjs';
 import {render} from './render.mjs';
-import {discoverBrowserDefinition} from './definitions.mjs';
-import {credentialsFor,authHeaders} from './auth.mjs';
 import {Publisher} from './publish.mjs';
 import {deliver} from './delivery.mjs';
 import {saveReport,publishOnce,canPublishTop} from './report.mjs';
@@ -9,11 +7,7 @@ import {retry} from './retry.mjs';
 import {csvFor} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
-export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>{
-  const {postDefinition,postError}=await discoverBrowserDefinition(fetch,true,c);
-  if(!postDefinition)throw Error(postError||'Missing post definition');
-  return new Publisher(postDefinition,authHeaders(credentialsFor('post')),c);
-},today=jstDay(),wait}={}) {
+export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=jstDay(),wait}={}) {
   c=isolateTest({...c},report.mode);
   if(report.mode==='test'&&report.testPublishRequested!==true)c.publish=false;
   let png,failed=false; report.publication??={winner:'disabled',top:'disabled'};

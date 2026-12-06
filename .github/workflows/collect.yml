@@ -66,8 +66,8 @@ env:
   RESULT_SERVER_URL: ${{ vars.RESULT_SERVER_URL }}
   WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
-  X_MEDIA_UPLOAD_URL: ${{ vars.X_MEDIA_UPLOAD_URL }}
-  MEDIA_CHUNK_BYTES: ${{ vars.MEDIA_CHUNK_BYTES || '1048576' }}
+  BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
+  BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
   TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
   TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
   PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'scheduled') || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
@@ -122,8 +122,7 @@ jobs:
           X_CSRF_TOKEN: ${{ secrets.X_CSRF_TOKEN }}
           X_SEARCH_AUTH_TOKEN: ${{ secrets.X_SEARCH_AUTH_TOKEN }}
           X_SEARCH_CSRF_TOKEN: ${{ secrets.X_SEARCH_CSRF_TOKEN }}
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CSRF_TOKEN: ${{ secrets.X_POST_CSRF_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
@@ -154,8 +153,7 @@ jobs:
           X_SEARCH_CSRF_TOKEN: ${{ secrets.X_SEARCH_CSRF_TOKEN }}
           X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
           X_CSRF_TOKEN: ${{ secrets.X_CSRF_TOKEN }}
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CSRF_TOKEN: ${{ secrets.X_POST_CSRF_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
         run: node recover.mjs "$REPORT_PATH"
       - name: Save final artifact even on failure

@@ -40,7 +40,7 @@ export async function publishOnce(c, report, kind, fn, claimFn=claim) {
     await saveReport(c,report);
     return true;
   } catch(e) {
-    report.publication[kind] = {state:'review_required',reason:e.message,...(e.status?{httpStatus:e.status}:{})};
+    report.publication[kind] = {state:'review_required',reason:e.message,...(e.status?{httpStatus:e.status}:{}),...(e.bufferId?{bufferId:e.bufferId}:{})};
     console.error(`${kind} publication stopped: ${e.message}`);
     await saveReport(c,report);
     return false;

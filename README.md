@@ -34,7 +34,7 @@
 | 時刻 | 処理 |
 | --- | --- |
 | 03:00 | GitHub Actions の起動予定 |
-| 03:33:01 | 検索・投稿のメタデータ取得開始予定 |
+| 03:33:01 | 検索のメタデータ取得開始予定 |
 | 03:34:00.000–03:34:59.999 | 集計対象 |
 | 03:35:01 | 検索開始予定 |
 | 検索完了後 | 順位確定、画像生成、投稿、保存 |
@@ -74,13 +74,14 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 | `X_WEB_BEARER` | Web API の認証 |
 | `X_SEARCH_AUTH_TOKEN` | 検索用セッション |
 | `X_SEARCH_CSRF_TOKEN` | 検索用 CSRF トークン |
-| `X_POST_AUTH_TOKEN` | 投稿用セッション |
-| `X_POST_CSRF_TOKEN` | 投稿用 CSRF トークン |
+| `BUFFER_API_KEY` | Buffer API キー（channels:read、posts:read、posts:write、assets:write） |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
 
 Variable の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
 
-X へのアクセスは許可されたセッションでのみ行ってください。認証情報は Secrets に保存し、リポジトリやログには含めないでください。検索用と投稿用の認証は独立しています。
+投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
+
+X への検索アクセスは許可されたセッションでのみ行ってください。認証情報は Secrets に保存し、リポジトリやログには含めないでください。旧投稿用 X セッション Secret は不要です。
 
 ### 3. 動作確認
 
@@ -146,6 +147,8 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | --- | --- | --- |
 | `BUILTIN_CRON_ENABLED` | `true` | 内蔵 cron の有効化 |
 | `PUBLISH_ENABLED` | `false` | 本番投稿 |
+| `BUFFER_ORGANIZATION_ID` | 未設定 | Buffer 組織 ID |
+| `BUFFER_CHANNEL_ID` | 未設定 | 投稿先 X チャンネル ID |
 | `ALLOW_MANUAL_PUBLISH` | `false` | 手動 live 実行での投稿許可 |
 | `RESULT_SERVER_URL` | 未設定 | 保存先 Worker の URL |
 | `TARGET_TIME` | `03:34:00.000` | 基準時刻（JST） |

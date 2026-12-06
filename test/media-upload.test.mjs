@@ -1,35 +1,49 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {Publisher} from '../src/publish.mjs';
-import {settings} from '../src/settings.mjs';
-const definition={operation:'CreateTweet',queryId:'abcdefghijklmnopqrstuv',features:{flag:true}};
+const c={bufferKey:'mock-key',bufferOrg:'org',bufferChannel:'channel',timeoutMs:1000};
+const png=Buffer.from([137,80,78,71,13,10,26,10,255,0]);
 const id='2129624658085658624';
-const json=(body,status)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8'}});
-test('chunked PNG upload follows observed status codes and preserves bytes and string ID',async()=>{
- const png=Buffer.from([137,80,78,71,13,10,26,10,255,0]),calls=[],parts=[];
- const c={...settings({}),mediaChunkBytes:4};
- const p=new Publisher(definition,{},c,async(u,o)=>{
-  const url=new URL(u),q=url.searchParams,cmd=q.get('command');calls.push(cmd);
-  assert.equal(url.origin,'https://upload.x.com');assert.equal(url.pathname,'/i/media/upload.json');assert.equal(o.method,'POST');
-  if(cmd==='INIT'){assert.equal(q.get('total_bytes'),String(png.length));assert.equal(q.get('media_type'),'image/png');assert.equal(q.get('media_category'),'tweet_image');assert.equal(o.body,undefined);return json({media_id_string:id},202);}
-  if(cmd==='APPEND'){assert.equal(q.get('media_id'),id);assert.equal(q.get('segment_index'),String(parts.length));const part=o.body.get('media');assert.equal(part.type,'application/octet-stream');assert.equal(part.name,'blob');parts.push(Buffer.from(await part.arrayBuffer()));return new Response(null,{status:204,headers:{'content-type':'text/html;charset=utf-8'}});}
-  assert.equal(cmd,'FINALIZE');assert.equal(q.get('media_id'),id);assert.equal(q.get('original_md5'),createHash('md5').update(png).digest('hex'));assert.equal(o.body,undefined);
-  return json({media_id_string:id,image:{image_type:'image/png'}},201);
- });
- assert.equal(await p.upload(png),id);assert.deepEqual(calls,['INIT','APPEND','APPEND','APPEND','FINALIZE']);assert.deepEqual(Buffer.concat(parts),png);
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+const channels={data:{channels:[{id:'channel',service:'twitter',isDisconnected:false,isLocked:false}]}};
+const sent={id:'buffer-post',status:'sent',externalLink:'https://x.com/example/status/'+id};
+test('Buffer uploads PNG bytes directly and attaches asset to immediate image post, waits for X delivery',async()=>{
+ const calls=[],p=new Publisher(c,async(u,o)=>{
+  assert.equal(o.headers.Authorization,'Bearer mock-key');assert.equal(o.headers.Cookie,undefined);assert.equal(o.redirect,'error');
+  if(u==='https://uploads.buffer.com/uploads'){
+   calls.push('upload');assert.equal(o.headers['Tus-Resumable'],'1.0.0');
+   assert.equal(o.headers['Upload-Length'],String(png.length));assert.equal(o.headers['Upload-Metadata'],'filename cmFua2luZy5wbmc=,organizationId b3Jn');assert.deepEqual(o.body,png);
+   return json({id:'asset',type:'image',status:'ready'},201);
+  }
+  assert.equal(u,'https://api.buffer.com');const {query,variables}=JSON.parse(o.body);
+  if(query.includes('query Channels')){calls.push('channel');return json(channels);}
+  if(query.includes('mutation CreatePost')){calls.push('create');assert.deepEqual(variables.input,{text:'top',channelId:'channel',schedulingType:'automatic',mode:'shareNow',assets:[{image:{id:'asset'}}],needsApproval:false});return json({data:{createPost:{post:{id:'buffer-post',status:'sending'}}}});}
+  calls.push('poll');assert.equal(variables.id,'buffer-post');return json({data:{post:sent}});
+ },async()=>{});
+ assert.equal(await p.post('top',await p.upload(png)),id);assert.deepEqual(calls,['channel','upload','create','poll']);
 });
-for(const status of [401,403,429,200])test('APPEND HTTP '+status+' prevents FINALIZE',async()=>{
- const calls=[],p=new Publisher(definition,{},settings({}),async(u)=>{
-  const cmd=new URL(u).searchParams.get('command');calls.push(cmd);
-  return cmd==='INIT'?json({media_id_string:id},202):new Response(null,{status});
- });
- await assert.rejects(p.upload(Buffer.from('image')),new RegExp(String(status)));assert.deepEqual(calls,['INIT','APPEND']);
+test('winner text post sends no assets',async()=>{
+ const p=new Publisher(c,async(_,o)=>{const {query,variables}=JSON.parse(o.body);if(query.includes('query Channels'))return json(channels);assert.deepEqual(variables.input.assets,[]);return json({data:{createPost:{post:sent}}});});
+ assert.equal(await p.post('winner'),id);
 });
-test('FINALIZE requires matching ID and completed processing',async()=>{
- for(const result of [{media_id_string:'9'},{media_id_string:id,processing_info:{state:'pending'}}]){
-  const p=new Publisher(definition,{},settings({}),async(u)=>{
-   const cmd=new URL(u).searchParams.get('command');return cmd==='INIT'?json({media_id_string:id},202):cmd==='APPEND'?new Response(null,{status:204}):json(result,201);
-  });await assert.rejects(p.upload(Buffer.from('image')),/uncertain|not confirmed/);
- }
+test('uncertain publication does not replay create and exposes Buffer ID',async()=>{
+ let creates=0,polls=0;const p=new Publisher(c,async(_,o)=>{
+ const {query}=JSON.parse(o.body);if(query.includes('query Channels'))return json(channels);
+ if(query.includes('mutation CreatePost')){creates++;return json({data:{createPost:{post:{id:'buffer-post',status:'sending'}}}});}
+ polls++;return json({data:{post:{id:'buffer-post',status:'sending'}}});
+ },async()=>{});
+ await assert.rejects(p.post('test'),e=>e.bufferId==='buffer-post'&&/not confirmed/.test(e.message));assert.equal(creates,1);assert.equal(polls,5);
+});
+test('missing credentials and wrong channel fail closed',async()=>{
+ assert.throws(()=>new Publisher({}),/Missing BUFFER/);
+ let requests=0;const p=new Publisher(c,async()=>{requests++;return json({data:{channels:[{id:'channel',service:'instagram'}]}});});
+ await assert.rejects(p.post('test'),e=>e.status===403);assert.equal(requests,1);
+});
+for(const status of [401,403,429,503])test('Buffer upload HTTP '+status+' stops upload',async()=>{
+ const p=new Publisher(c,async(u)=>u==='https://api.buffer.com'?json(channels):new Response('',{status}));
+ await assert.rejects(p.upload(png),e=>e.status===status);
+});
+test('GraphQL mutation error is not a successful publication',async()=>{
+ const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):json({data:{createPost:{message:'rejected'}}}));
+ await assert.rejects(p.post('test'),/did not confirm/);
 });
