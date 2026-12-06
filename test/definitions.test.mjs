@@ -8,7 +8,7 @@ const html=`<script>window.__INITIAL_STATE__={"featureSwitch":{"defaultConfig":{
 const def=(qid=id,keys=['flag_a','flag_b'],toggles=[])=>`x.exports={queryId:"${qid}",operationName:"SearchTimeline",operationType:"query",metadata:{featureSwitches:${JSON.stringify(keys)},fieldToggles:${JSON.stringify(toggles)}}};`;
 test('read initial flag values with precedence',()=>{const p=readPage(html);assert.equal(p.mainUrl,url);assert.deepEqual({...p.flags},{flag_a:true,flag_b:false})});
 test('resolve dynamic definition',()=>{const d=extractDefinition(def(),readPage(html).flags);assert.equal(d.queryId,id);assert.deepEqual(d.features,{flag_a:true,flag_b:false})});
-test('missing flag defaults to false; unknown toggle and ambiguous IDs fail closed',()=>{const f=readPage(html).flags;assert.deepEqual(extractDefinition(def(id,['missing']),f).features,{missing:false});assert.throws(()=>extractDefinition(def(id,['flag_a'],['newToggle']),f),/field toggles/);assert.throws(()=>extractDefinition(def()+def('zyxwvutsrqponmlkjihgfe'),f),/ambiguous/)});
+test('missing flags and unknown toggles default to false; ambiguous IDs fail closed',()=>{const f=readPage(html).flags;assert.deepEqual(extractDefinition(def(id,['missing']),f).features,{missing:false});assert.deepEqual(extractDefinition(def(id,['flag_a'],['newToggle']),f).fieldToggles,{newToggle:false});assert.throws(()=>extractDefinition(def()+def('zyxwvutsrqponmlkjihgfe'),f),/ambiguous/)});
 test('each discovery fetches current HTML and JS without credentials',async()=>{const calls=[];let i=0;const fetcher=async(u,o)=>{calls.push(u);assert.equal(o.credentials,'omit');assert.equal(o.redirect,'error');assert.equal(o.cache,'no-store');return new Response(u===url?def(i++? 'zyxwvutsrqponmlkjihgfe':id):html)};assert.equal((await discoverDefinition(fetcher)).definition.queryId,id);assert.equal((await discoverDefinition(fetcher)).definition.queryId,'zyxwvutsrqponmlkjihgfe');assert.deepEqual(calls,['https://x.com/',url,'https://x.com/',url])});
 test('public access errors stop without fallback',async()=>{let calls=0;await assert.rejects(discoverDefinition(async()=>{calls++;return new Response('',{status:403})}),/403/);assert.equal(calls,1)});
 test('CreateTweet mutation metadata resolved from same bundle',()=>{const flags=readPage(html).flags;const js=def().replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"');const d=extractDefinition(js,flags,'CreateTweet');assert.equal(d.operation,'CreateTweet');assert.deepEqual(d.features,{flag_a:true,flag_b:false});});
@@ -81,8 +81,8 @@ test('missing post definition is retried independently of fresh search definitio
  let reads=0;const result=await discoverBrowserDefinition(async()=>{reads++;return new Response(def());},true,fallbackOpts);
  assert.equal(reads,3);assert.equal(result.definition.queryId,id);assert.equal(result.postDefinition.queryId,'l4hk8uVGvR-a8kzQ4nOhPA');assert.deepEqual(result.fallbackOperations,['CreateTweet']);
 });
-test('no fallback or retry on denial, unknown toggles, ambiguous IDs, or login failure',async()=>{
- for(const [response,error] of [[()=>new Response('',{status:403}),/403/],[()=>new Response('',{status:429}),/429/],[()=>new Response(def(id,['unknown_flag'],['unknown_toggle'])),/field toggles/],[()=>new Response(def()+def('zyxwvutsrqponmlkjihgfe')),/ambiguous/]]){
+test('no fallback or retry on denial, invalid toggle names, ambiguous IDs, or login failure',async()=>{
+ for(const [response,error] of [[()=>new Response('',{status:403}),/403/],[()=>new Response('',{status:429}),/429/],[()=>new Response(def(id,['unknown_flag'],['__proto__'])),/invalid metadata key/],[()=>new Response(def()+def('zyxwvutsrqponmlkjihgfe')),/ambiguous/]]){
   let reads=0;await assert.rejects(discoverBrowserDefinition(async()=>{reads++;return response();},false,fallbackOpts),error);assert.equal(reads,1);
  }
  let calls=0;await assert.rejects(discoverBrowserDefinition(async()=>{calls++;return new Response(def());},false,{...fallbackOpts,pageLoader:async()=>{throw Error('Authenticated metadata HTTP 403; stopped');}}),/403/);assert.equal(calls,0);
@@ -99,7 +99,18 @@ test('observed SearchTimeline field toggles resolve to false and are sent in GET
   return new Response(JSON.stringify({data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[]}}}}}),{headers:{'content-type':'application/json'}});
  }});
  await client.page('334',null);
- assert.throws(()=>extractDefinition(def(id,['flag_a'],[...keys,'unknown_toggle']),{flag_a:true}),/unknown_toggle/);
- assert.throws(()=>extractDefinition(def(id,['flag_a'],keys).replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"'),{flag_a:true},'CreateTweet'),/field toggles/);
+ assert.deepEqual(extractDefinition(def(id,['flag_a'],[...keys,'unknown_toggle','withGrokTranslatedBio']),{flag_a:true}).fieldToggles,{...expected,unknown_toggle:false,withGrokTranslatedBio:true});
+ assert.deepEqual(extractDefinition(def(id,['flag_a'],keys).replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"'),{flag_a:true},'CreateTweet').fieldToggles,expected);
  assert.throws(()=>new SearchClient({...d,fieldToggles:{withPayments:'false'}},{bearer:'mock',authToken:'mock',csrfToken:'mock'}),/field toggles/);
+});
+
+test('CreateTweet includes declared field toggles in a mocked request only',async()=>{
+ const {Publisher}=await import('../src/publish.mjs');
+ const d=extractDefinition(def(id,['flag_a'],['newToggle']).replace('SearchTimeline','CreateTweet').replace('"query"','"mutation"'),{flag_a:true},'CreateTweet');
+ const p=new Publisher(d,{}, {timeoutMs:1000},async(u,o)=>{
+  assert.deepEqual(JSON.parse(o.body).fieldToggles,{newToggle:false});
+  return new Response(JSON.stringify({data:{create_tweet:{tweet_results:{result:{rest_id:'123'}}}}}),{headers:{'content-type':'application/json'}});
+ });
+ assert.equal(await p.post('synthetic'), '123');
+ assert.throws(()=>new Publisher({...d,fieldToggles:{newToggle:'false'}},{},{timeoutMs:1000}),/Invalid CreateTweet field toggles/);
 });

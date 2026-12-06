@@ -4,8 +4,8 @@ import {retry,retryAfterMs} from './retry.mjs';
 // Metadata discovery adapted from Tweet Cleaner src/static.mjs and core.mjs.
 // Read authorized page metadata and public CDN assets; never evaluate downloaded source as Node.js code.
 const MAX = 20_000_000;
-// SearchTimeline read options, matching Tweet Cleaner src/static.mjs.
-const SEARCH_TOGGLE_DEFAULTS=Object.freeze({"withPayments":false,"withDmBlocks":false,"withAuxiliaryUserLabels":false,"withArticleRichContentState":false,"withArticlePlainText":false,"withArticleSummaryText":false,"withArticleVoiceOver":false,"withGrokAnalyze":false,"withDisallowedReplyControls":false});
+// Known read options, matching Tweet Cleaner src/static.mjs.
+const SEARCH_TOGGLE_DEFAULTS=Object.freeze({"withPayments":false,"withDmBlocks":false,"withAuxiliaryUserLabels":false,"withArticleRichContentState":false,"withArticlePlainText":false,"withArticleSummaryText":false,"withArticleVoiceOver":false,"withGrokAnalyze":false,"withDisallowedReplyControls":false,"isDelegate":false,"withGrokTranslatedBio":true});
 // Use false for missing boolean features declared by the current operation metadata.
 // Never invent feature names or override a live value.
 const mainPattern = /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9_-]+\.js$/;
@@ -59,8 +59,8 @@ export function extractDefinition(js,flags,operation="SearchTimeline"){
  const live=k=>Object.hasOwn(flags,k)&&typeof flags[k]==='boolean';
  const defaults=operation==='SearchTimeline'?SEARCH_TOGGLE_DEFAULTS:{};
  const unknown=toggles.filter(k=>!Object.hasOwn(defaults,k));
- check(!unknown.length,'unverified '+operation+' field toggles: '+unknown.join(', '));
- const fieldToggles=Object.fromEntries(toggles.map(k=>[k,defaults[k]]));
+ if(unknown.length)console.warn(operation+' field toggle compatibility defaults: '+unknown.join(', '));
+ const fieldToggles=Object.fromEntries(toggles.map(k=>[k,Object.hasOwn(defaults,k)?defaults[k]:false]));
  const fallbackKeys=keys.filter(k=>!live(k));
  if(fallbackKeys.length)console.warn(operation+' feature compatibility defaults: '+fallbackKeys.join(', '));
  return {operation,queryId:id,features:Object.fromEntries(keys.map(k=>[k,live(k)?flags[k]:false])),fieldToggles,variables:{count:20,querySource:'typed_query',product:'Latest',withGrokTranslatedBio:false,withQuickPromoteEligibilityTweetFields:false}};
