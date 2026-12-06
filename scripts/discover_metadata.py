@@ -61,6 +61,7 @@ def main():
     p.add_argument("--timeout-ms", type=int, default=20000)
     args = p.parse_args()
     executable = shutil.which(args.chromium) or args.chromium
+    navigation_responses = []
     phase = 'playwright-start'
     try:
         with sync_playwright() as pw:
@@ -71,6 +72,46 @@ def main():
                 context = browser.new_context()
                 page = context.new_page()
                 phase = 'navigation'
+                def observe_response(res):
+                    try:
+                        if not res.request.is_navigation_request() or res.request.frame != page.main_frame:
+                            return
+                        from urllib.parse import urlsplit
+                        host = urlsplit(res.url).hostname
+                        if host != "x.com":
+                            host = "other-host"
+                        record = {
+                            "host": host,
+                            "status": res.status,
+                            "challenge": res.headers.get("cf-mitigated") == "challenge",
+                            "server": "cloudflare" if "cloudflare" in res.headers.get("server", "").lower() else "other",
+                        }
+                        if len(navigation_responses) < 10:
+                            navigation_responses.append(record)
+                    except PlaywrightError:
+                        pass
+
+                page.on("response", observe_response)
+                # CDP also reports HTTP responses for navigations that Chromium
+                # rejects before Playwright creates a Response object.
+                session = context.new_cdp_session(page)
+                session.send("Network.enable")
+
+                def observe_cdp(event):
+                    if event.get("type") != "Document":
+                        return
+                    from urllib.parse import urlsplit
+                    res = event.get("response", {})
+                    if urlsplit(res.get("url", "")).hostname != "x.com":
+                        return
+                    headers = {k.lower(): str(v) for k, v in res.get("headers", {}).items()}
+                    record = {"host": "x.com", "status": res.get("status"),
+                              "challenge": headers.get("cf-mitigated") == "challenge",
+                              "server": "cloudflare" if "cloudflare" in headers.get("server", "").lower() else "other"}
+                    if len(navigation_responses) < 10 and record not in navigation_responses:
+                        navigation_responses.append(record)
+
+                session.on("Network.responseReceived", observe_cdp)
                 response = page.goto("https://x.com/", wait_until="domcontentloaded", timeout=args.timeout_ms)
                 if response is None:
                     raise MetadataError("Public metadata navigation returned no response")
@@ -103,8 +144,11 @@ def main():
             reason = "timeout"
         else:
             reason = "playwright-error"
-        print(json.dumps({"error": "Public metadata browser failed at %s (%s); stopped" %
-                          (phase, reason)}))
+        details = "; ".join("HTTP %s (%s%s)" % (r["status"], r["server"],
+                            ", challenge" if r["challenge"] else "")
+                            for r in navigation_responses)
+        print(json.dumps({"error": "Public metadata browser failed at %s (%s); %s; stopped" %
+                          (phase, reason, details or "no document response observed")}))
 
 
 if __name__ == "__main__":
