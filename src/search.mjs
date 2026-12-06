@@ -81,7 +81,32 @@ export class SearchClient{
    'x-twitter-client-language':'ja'
   };
   const r=await this.fetcher(u,{method:'GET',headers,redirect:'manual',signal:AbortSignal.timeout(options.timeoutMs??20000)});
-  if(!r.ok)throw new SearchError(r.status,r.headers.get('retry-after'));
+  if(!r.ok){
+   let body = '';
+   let codes = [];
+
+   try {
+    body = await r.text();
+    const data = JSON.parse(body);
+    if(Array.isArray(data.errors)){
+     codes = data.errors
+      .map(e => e.code)
+      .filter(c => Number.isInteger(c));
+    }
+   } catch {}
+
+   console.warn('SearchTimeline HTTP diagnostic:', JSON.stringify({
+    status: r.status,
+    contentType: r.headers.get('content-type'),
+    bodyBytes: Buffer.byteLength(body),
+    graphqlCodes: codes,
+    cloudflareChallenge: r.headers.get('cf-mitigated') === 'challenge',
+    retryAfter: r.headers.get('retry-after'),
+    commit: process.env.GITHUB_SHA ?? 'local'
+   }));
+
+   throw new SearchError(r.status,r.headers.get('retry-after'));
+  }
   if(!(r.headers.get('content-type')??'').includes('application/json'))throw new SearchResponseError('non-json-response');
   let body;try{body=await r.json();}catch{throw new SearchResponseError('invalid-json');}
   if(body?.errors?.length)throw new SearchResponseError('graphql-error',errorCodes(body));
