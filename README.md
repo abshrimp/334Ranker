@@ -76,7 +76,8 @@ TEST_PUBLISH_ENABLED=true RESULT_DIR=test-results node collect.mjs --test 2026-1
 | ALLOW_MANUAL_PUBLISH | false | 手動 live 実行時にも投稿を許可 |
 | WINNER_TEXT | Today's winner | 優勝者投稿文 |
 | TOP_TEXT | Today's top {top} | ランキング投稿文 |
-| X_MEDIA_UPLOAD_URL | https://upload.twitter.com/1.1/media/upload.json | 許可された画像アップロード URL |
+| X_MEDIA_UPLOAD_URL | https://upload.x.com/i/media/upload.json | 許可された画像アップロード URL |
+| MEDIA_CHUNK_BYTES | 1048576 | APPEND の分割サイズ（バイト、最大5242880） |
 
 Cron の式は GitHub の仕様上、実行時の環境変数では変えられません。`.github/workflows/collect.yml` の `schedule` を変更してください。基準時刻を変える場合は起動時刻も調整してください。GitHub Actions は標準 macOS 26 (`macos-26`) の単一ジョブで検索から画像投稿・結果転送まで行います。Google Chrome はローカル HTML の描画にのみ使用します。X へのアクセスは Node.js HTTP クライアントで行います。標準ランナーは公開リポジトリでは無料ですが、非公開リポジトリは無料枠の消費に注意してください。外部サーバーの費用は別です。
 
@@ -231,7 +232,7 @@ npx --yes wrangler@4 d1 execute 334-results --remote \
 
 ## 制約と検証
 
-検索・投稿・画像アップロードは実際の X との通信未検証。提供 HAR には CreateTweet のリクエストとメディア metadata の通信はありますが、画像バイナリのアップロード通信そのものがありません。そのため画像 upload は暫定的な multipart 実装です。リンクを含む投稿が引用表示されるかも未検証です。HTTP 拒否時は停止します。公開 HTML の初期状態にログイン固有の Feature 値がない場合は取得に失敗する可能性があります。GitHub の実行遅延、検索反映遅延、検索漏れ、取得上限に留意してください。
+検索・投稿・画像アップロードは実際の X との通信未検証。提供 HAR には CreateTweet のリクエストとメディア metadata の通信はありますが、画像バイナリのアップロード通信そのものがありません。追加提供された画像アップロード通信に基づき INIT (202 JSON) → APPEND (204、本文なし) → FINALIZE (201 JSON、original_md5) に変更しました。提供された通信は JPEG のため PNG での実通信、複数セグメントの実通信は未検証です。リンクを含む投稿が引用表示されるかも未検証です。HTTP 拒否時は停止します。公開 HTML の初期状態にログイン固有の Feature 値がない場合は取得に失敗する可能性があります。GitHub の実行遅延、検索反映遅延、検索漏れ、取得上限に留意してください。
 
 
 ## 検証結果

@@ -66,6 +66,7 @@ env:
   WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
   X_MEDIA_UPLOAD_URL: ${{ vars.X_MEDIA_UPLOAD_URL }}
+  MEDIA_CHUNK_BYTES: ${{ vars.MEDIA_CHUNK_BYTES || '1048576' }}
   TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
   TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
   PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}

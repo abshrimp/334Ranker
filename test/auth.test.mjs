@@ -8,15 +8,16 @@ test('separate account credentials are used for search, image upload and publica
  const calls=[];
  const fetcher=async(u,o)=>{
   calls.push(o.headers);
-  const body=calls.length===1?{data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[]}}}}}:calls.length===2?{media_id_string:'1'}:{data:{create_tweet:{tweet_results:{result:{rest_id:'2'}}}}};
-  return new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}});
+  const cmd=new URL(u).searchParams.get('command');if(cmd==='APPEND')return new Response(null,{status:204});
+  const body=calls.length===1?{data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[]}}}}}:cmd?{media_id_string:'1'}:{data:{create_tweet:{tweet_results:{result:{rest_id:'2'}}}}};
+  return new Response(JSON.stringify(body),{status:cmd==='INIT'?202:cmd==='FINALIZE'?201:200,headers:{'content-type':'application/json'}});
  };
  const def={queryId:'abcdefghijklmnopqrstuv',features:{flag:true}};
  const search=new SearchClient({...def,operation:'SearchTimeline'},{...credentialsFor('search',env),fetcher});
- const pub=new Publisher({...def,operation:'CreateTweet'},authHeaders(credentialsFor('post',env)),{timeoutMs:1000,mediaUrl:'https://upload.twitter.com/1.1/media/upload.json'},fetcher);
+ const pub=new Publisher({...def,operation:'CreateTweet'},authHeaders(credentialsFor('post',env)),{timeoutMs:1000,mediaUrl:'https://upload.x.com/i/media/upload.json'},fetcher);
  await search.page('334',null);await pub.post('test',await pub.upload(Buffer.from('mock')));
- assert.deepEqual(calls.map(h=>h.Cookie),['auth_token=search-auth; ct0=search-csrf','auth_token=post-auth; ct0=post-csrf','auth_token=post-auth; ct0=post-csrf']);
- assert.deepEqual(calls.map(h=>h['x-csrf-token']),['search-csrf','post-csrf','post-csrf']);
+ assert.deepEqual(calls.map(h=>h.Cookie),['auth_token=search-auth; ct0=search-csrf',...Array(4).fill('auth_token=post-auth; ct0=post-csrf')]);
+ assert.deepEqual(calls.map(h=>h['x-csrf-token']),['search-csrf',...Array(4).fill('post-csrf')]);
 });
 test('legacy pair is search-only; incomplete explicit pairs fail without fallback',()=>{
  const legacy={X_WEB_BEARER:'mock',X_AUTH_TOKEN:'legacy-auth',X_CSRF_TOKEN:'legacy-csrf'};
