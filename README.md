@@ -218,6 +218,10 @@ node finalize.mjs results/YYYY-MM-DD.json
 | `test/` | 自動テスト |
 | `.github/workflows/` | GitHub Actions |
 
+## 334Ranker について
+
+334Ranker の元祖は [@334Ranker](https://x.com/334Ranker) です。@334Ranker の稼働終了後、334 投稿の文化を引き継ぎ、競技として確立させた本家が [@334_Ranker](https://x.com/334_Ranker) です。@334_Ranker 凍結後、様々な 334 集計 Bot が乱立しましたが、[@Rank334](https://x.com/Rank334) が最後まで生き延び、実質的な3代目となっています。
+
 ## ライセンス
 
 [MIT License](LICENSE)
