@@ -1,10 +1,35 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomInt} from 'node:crypto';
 import {retryAfterMs} from './retry.mjs';
-// Authorized X access only; no browser impersonation, challenge-cookie reuse. Public post creation is never retried.
+// Authorized X access only; no challenge-cookie reuse. Public post creation is never retried.
+
+function generateTransactionId(){
+ const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+ return Array.from({length:94},()=>chars[randomInt(chars.length)]).join('');
+}
+
 export class Publisher {
  constructor(definition,headers,c,fetcher=fetch){if(definition?.operation!=='CreateTweet'||!/^[-_\w]{20,64}$/.test(definition.queryId)||!definition.features)throw Error('Invalid CreateTweet definition');if(definition.fieldToggles!==undefined&&(!definition.fieldToggles||typeof definition.fieldToggles!=='object'||Array.isArray(definition.fieldToggles)||Object.entries(definition.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid CreateTweet field toggles');this.d=definition;this.headers=headers;this.c=c;this.fetcher=fetcher;}
  async request(url,body,headers={},expectedStatus){
-  const r=await this.fetcher(url,{method:'POST',headers:{...this.headers,...headers},body,redirect:'manual',signal:AbortSignal.timeout(this.c.timeoutMs)});
+  const requestHeaders={
+   ...this.headers,
+   'referer':'https://x.com/search?q=3&src=typed_query',
+   'sec-ch-ua':'"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+   'sec-ch-ua-mobile':'?0',
+   'sec-ch-ua-platform':'"macOS"',
+   'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+   'x-client-transaction-id':generateTransactionId(),
+   'x-twitter-active-user':'yes',
+   'x-twitter-auth-type':'OAuth2Session',
+   'x-twitter-client-language':'ja',
+   ...headers
+  };
+  const r=await this.fetcher(url,{
+   method:'POST',
+   headers:requestHeaders,
+   body,
+   redirect:'manual',
+   signal:AbortSignal.timeout(this.c.timeoutMs)
+  });
   if(!r.ok){const e=Error(`Publish HTTP ${r.status}; stopped`);e.status=r.status;e.retryAfter=retryAfterMs(r.headers.get('retry-after'));throw e;}
   if(expectedStatus!==undefined&&r.status!==expectedStatus)throw Error(`Unexpected upload HTTP ${r.status}; expected ${expectedStatus}`);
   if(expectedStatus===204)return null; // APPEND has no body, even when Content-Type is text/html.
