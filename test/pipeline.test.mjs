@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {settings} from '../src/settings.mjs';
 import {finalize} from '../src/finalize.mjs';
-import {canPublishTop,publishOnce,winnerPostUrl} from '../src/report.mjs';
+import {canPublishTop,publishOnce,winnerPostUrl,saveReport} from '../src/report.mjs';
 const day='2026-12-07';
 const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0,distanceMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
 async function withDir(fn){const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-'));try{await fn({...settings({}),output,publish:true,receiver:'https://example.test',token:'mock'});}finally{await fs.rm(output,{recursive:true,force:true});}}
@@ -46,3 +46,12 @@ test('winner links use the screen name and safely fall back when unavailable',()
  assert.equal(winnerPostUrl({username:'invalid/name',id}),`https://x.com/i/web/status/${id}`);
  assert.throws(()=>winnerPostUrl({username:'example_123',id:'not-an-id'}),/Invalid winner post ID/);
 });
+
+test('saved reports and CSV omit redundant timing fields without mutating ranking',()=>withDir(async c=>{
+ const report=sample();Object.assign(report.ranking[0],{timeJst:'03:33:59.995',elapsedMs:-5,distanceMs:5});
+ const csv=await saveReport(c,report),saved=JSON.parse(await fs.readFile(path.join(c.output,day+'.json'),'utf8'));
+ assert.equal(csv.split('\n')[0],'rank,user_id,username,post_id,elapsed_ms');
+ assert.equal(csv.split('\n')[1],'"1","1","","1","-5"');
+ assert.equal(saved.ranking[0].elapsedMs,-5);assert.ok(!('distanceMs' in saved.ranking[0]));assert.ok(!('timeJst' in saved.ranking[0]));
+ assert.equal(report.ranking[0].distanceMs,5);assert.equal(report.ranking[0].timeJst,'03:33:59.995');
+}));

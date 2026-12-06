@@ -7,4 +7,9 @@ export function rankLive(day,rows,target,cutoff,c){
  return {day,target:new Date(target).toISOString(),cutoff:new Date(cutoff).toISOString(),participants:ranking.length,validPosts:posts.size,ranking};
 }
 export function displayRows(report,c){return report.ranking.filter(r=>r.rank<=c.top||r.elapsedMs===c.specialMs||r.rank===c.specialRank)}
-export function csvFor(report){const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return ['rank,user_id,username,post_id,time_jst,elapsed_ms,distance_ms',...report.ranking.map(r=>[r.rank,r.userId,r.username,r.id,r.timeJst,r.elapsedMs,r.distanceMs].map(cell).join(','))].join('\n')+'\n';}
+// Keep derived fields in memory for ranking; do not persist them in snapshots.
+export function compactReport(report){
+ if(!Array.isArray(report.ranking))return report;
+ return {...report,ranking:report.ranking.map(({distanceMs,timeJst,...row})=>row)};
+}
+export function csvFor(report){const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return ['rank,user_id,username,post_id,elapsed_ms',...report.ranking.map(r=>[r.rank,r.userId,r.username,r.id,r.elapsedMs].map(cell).join(','))].join('\n')+'\n';}

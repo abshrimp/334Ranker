@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {csvFor} from './live-ranking.mjs';
+import {csvFor,compactReport} from './live-ranking.mjs';
 import {claim} from './delivery.mjs';
 import {publicationDateAllowed} from './run-mode.mjs';
 
@@ -21,7 +21,7 @@ export async function atomicWrite(file,data){const tmp=file+'.'+randomUUID()+'.t
 export async function saveReport(c, report) {
   const base = reportPath(c, report.day);
   await fs.mkdir(c.output, {recursive:true});
-  await atomicWrite(base+'.json', JSON.stringify(report,null,2)+'\n');
+  await atomicWrite(base+'.json', JSON.stringify(compactReport(report),null,2)+'\n');
   const csv = csvFor(report);
   await atomicWrite(base+'.csv', csv);
   return csv;

@@ -113,7 +113,7 @@ node render.mjs results/2026-12-07.json --no-avatars
 CHROMIUM_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' node render.mjs results/2026-12-07.json
 ```
 
-`RESULT_DIR` は出力先のローカル環境変数。入力 JSON は本バージョンのランキング形式 (`rank`, `elapsedMs`, `distanceMs`, `displayName`, `username`, `avatar`, `source`) を利用します。HTML はエスケープ済みで、ネットワークを遮断した Chromium 内で表だけをキャプチャします。元の HTML の CSS、DOM、文字の折り返しと 3 倍の解像度を維持します。
+`RESULT_DIR` は出力先のローカル環境変数。入力 JSON は本バージョンのランキング形式 (`rank`, `elapsedMs`, `displayName`, `username`, `avatar`, `source`) を利用します。HTML はエスケープ済みで、ネットワークを遮断した Chromium 内で表だけをキャプチャします。元の HTML の CSS、DOM、文字の折り返しと 3 倍の解像度を維持します。
 
 ローカルの処理を分割する場合:
 
@@ -201,7 +201,7 @@ curl --fail-with-body -H "Authorization: Bearer $RESULT_SERVER_TOKEN" \
 | posts | test_posts | winner / top の投稿状態・投稿ID・詳細 |
 | claims | test_claims | 投稿の重複防止予約（テストは実行スコープ別） |
 
-本番データ・テストデータは同じ D1 データベース内の別テーブルに格納します。画像の BLOB は D1 の行サイズ制限を避けて R2 に保存し、D1 にはキーを格納します。JSON・CSV も R2 に保存します。
+本番データ・テストデータは同じ D1 データベース内の別テーブルに格納します。画像の BLOB は D1 の行サイズ制限を避けて R2 に保存し、D1 にはキーを格納します。JSON・CSV も R2 に保存します。新規の JSON/CSV（ローカル Artifacts を含む）では `distanceMs` / `distance_ms` と `timeJst` / `time_jst` を省略します。絶対時間差は `abs(elapsedMs)`、投稿時刻は Snowflake の投稿 ID から復元できます。既存の R2 スナップショットは変更しません。更新時は先に Worker をデプロイしてから新しい収集処理を実行してください。
 
 ```text
 334-results (R2)

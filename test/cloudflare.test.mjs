@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
 import {claim,deliver} from '../src/delivery.mjs';
+import {compactReport,csvFor} from '../src/live-ranking.mjs';
 const schema=readFileSync(new URL('../worker/migrations/0001_initial.sql',import.meta.url),'utf8');
 const compactSchema=readFileSync(new URL('../worker/migrations/0002_compact_rankings.sql',import.meta.url),'utf8');
 const day='2026-12-06';
@@ -22,11 +23,11 @@ test('Cloudflare API is compatible with existing sender; separates all eight tab
  const f=fixture();try{const c={receiver:'https://receiver.example',token:'test-secret',timeoutMs:2000,deliveryAttempts:1,mode:'test',claimScope:'github-100'};
  assert.equal(await claim(c,day,'winner','100-1',f.fetcher),true);assert.equal(await claim(c,day,'winner','100-2',f.fetcher),false);assert.equal(await claim({...c,claimScope:'github-101'},day,'winner','101-1',f.fetcher),true);
  assert.equal(await claim({...c,mode:'live'},day,'winner','live-1',f.fetcher),true);
- const j=payload();await deliver(c,j.report,{csv:j.csv,png:Buffer.from(j.png,'base64')},j.runId,f.fetcher);
+ const j=payload();j.csv=csvFor(j.report);await deliver(c,j.report,{csv:j.csv,png:Buffer.from(j.png,'base64')},j.runId,f.fetcher);
  assert.equal(f.sql.prepare('SELECT count(*) n FROM test_rankings').get().n,12);assert.equal(f.sql.prepare('SELECT count(*) n FROM rankings').get().n,0);
  assert.equal(f.sql.prepare('SELECT post_id FROM test_posts WHERE kind=\'winner\'').get().post_id,'123');assert.equal(f.sql.prepare('SELECT count(*) n FROM test_claims').get().n,2);
  const stored=f.sql.prepare('SELECT * FROM test_rankings WHERE rank=2').get();assert.deepEqual({...stored},{day,run_id:j.runId,user_id:'101',post_id:'201',rank:2,username:'u1',display_name:'名前1',elapsed_ms:1});
- const row=f.sql.prepare('SELECT * FROM test_results').get();assert.deepEqual(JSON.parse(f.objects.get(row.report_key).value.toString()),j.report);assert.ok(row.png_key.startsWith('test/'));assert.ok(f.objects.get(row.png_key).value.equals(Buffer.from(j.png,'base64')));
+ const row=f.sql.prepare('SELECT * FROM test_results').get();assert.deepEqual(JSON.parse(f.objects.get(row.report_key).value.toString()),compactReport(j.report));assert.equal(f.objects.get(row.csv_key).value.toString(),j.csv);assert.equal(j.csv.split('\n')[0],'rank,user_id,username,post_id,elapsed_ms');assert.ok(row.png_key.startsWith('test/'));assert.ok(f.objects.get(row.png_key).value.equals(Buffer.from(j.png,'base64')));
  const live=payload('live','live-1');assert.equal((await f.send('results/'+day,'PUT',live)).status,201);assert.equal(f.sql.prepare('SELECT count(*) n FROM rankings').get().n,12);assert.equal(f.sql.prepare('SELECT count(*) n FROM posts').get().n,2);assert.equal(f.sql.prepare('SELECT count(*) n FROM claims').get().n,1);
  assert.equal((await f.send('health')).status,200);
  }finally{f.sql.close();}
@@ -64,3 +65,11 @@ test('compact D1 migration preserves existing live and test rankings and indexes
   assert.equal(sql.prepare('PRAGMA foreign_key_check').all().length,0);
  }finally{sql.close();}
 });
+
+test('receiver accepts compact snapshots and rejects inconsistent legacy distances',async()=>{const f=fixture();try{
+ const j=payload('test','compact-1');j.report=compactReport(j.report);j.csv=csvFor(j.report);
+ assert.equal((await f.send('test/results/'+day,'PUT',j)).status,201);
+ assert.equal((await f.send('test/results/'+day,'PUT',j)).status,200);
+ const old=payload('test','legacy-1');old.report.ranking[0].distanceMs=99;
+ assert.equal((await f.send('test/results/'+day,'PUT',old)).status,400);
+ }finally{f.sql.close();}});

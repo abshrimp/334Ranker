@@ -20,7 +20,7 @@ function validate(j,day,mode){
  if(!okId(j?.runId)||r?.day!==day||r.mode!==mode||r.runId!==j.runId||typeof j.csv!=='string'||!(j.png===null||typeof j.png==='string')||!Array.isArray(r.ranking)||r.ranking.length>5000)throw new BadRequest(400,'invalid_snapshot');
  if(r.participants!==undefined&&r.participants!==r.ranking.length)throw new BadRequest(400,'participant_mismatch');
  const seen=new Set();for(const row of r.ranking){
-  if(!numericId(row?.userId)||!numericId(row.id)||!Number.isSafeInteger(row.rank)||row.rank<1||row.rank>r.ranking.length||!Number.isSafeInteger(row.elapsedMs)||row.distanceMs!==Math.abs(row.elapsedMs)||seen.has(row.userId))throw new BadRequest(400,'invalid_ranking');seen.add(row.userId);
+  if(!numericId(row?.userId)||!numericId(row.id)||!Number.isSafeInteger(row.rank)||row.rank<1||row.rank>r.ranking.length||!Number.isSafeInteger(row.elapsedMs)||(Object.hasOwn(row,'distanceMs')&&row.distanceMs!==Math.abs(row.elapsedMs))||seen.has(row.userId))throw new BadRequest(400,'invalid_ranking');seen.add(row.userId);
  }
  let png=null;
  if(j.png!==null){if(!/^[A-Za-z0-9+/]*={0,2}$/.test(j.png)||j.png.length%4!==0)throw new BadRequest(400,'invalid_png');png=Buffer.from(j.png,'base64');if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw new BadRequest(400,'invalid_png');}
