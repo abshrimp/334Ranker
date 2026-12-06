@@ -4,6 +4,7 @@
 
 <p align="center">
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-blue">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://github.com/abshrimp/334Ranker/actions/workflows/collect.yml"><img alt="Collect 334" src="https://github.com/abshrimp/334Ranker/actions/workflows/collect.yml/badge.svg"></a>
   <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white">
   <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white">
@@ -216,3 +217,7 @@ node finalize.mjs results/YYYY-MM-DD.json
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |
 | `.github/workflows/` | GitHub Actions |
+
+## ライセンス
+
+[MIT License](LICENSE)
