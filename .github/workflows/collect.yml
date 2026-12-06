@@ -81,16 +81,71 @@ jobs:
       - name: Diagnose public HTTP connectivity
         shell: bash
         run: |
-          set +e
-          status=$(curl --max-time 20 --silent --show-error --output /dev/null --write-out '%{http_code}' https://x.com/)
+          set -uo pipefail
+          html=$(mktemp)
+          trap 'rm -f "$html"' EXIT
+          status=$(curl --max-time 20 --silent --show-error --output "$html" --write-out '%{http_code}' https://x.com/)
           result=$?
           printf 'curl exit code: %s\nHTTP status: %s\n' "$result" "$status"
           if [[ "$result" != 0 ]]; then
             echo 'Network or protocol error; stopped.'
+          elif [[ "$status" == 200 ]]; then
+            python3 - "$html" <<'PY'
+          import sys
+          import re
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          from pathlib import Path
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.scripts = []
+                  self.inline = 0
+                  self.total = 0
+
+              def handle_starttag(self, tag, attrs):
+                  if tag != 'script':
+                      return
+                  self.total += 1
+                  src = dict(attrs).get('src')
+                  if src:
+                      self.scripts.append(src)
+                  else:
+                      self.inline += 1
+
+          raw = Path(sys.argv[1]).read_bytes()
+          html = raw.decode('utf-8', errors='replace')
+          page = Page()
+          page.feed(html)
+          main = set()
+          print('HTML bytes:', len(raw))
+          print('Initial state marker:', '__INITIAL_STATE__' in html)
+          print('Feature switch marker:', 'featureSwitch' in html)
+          print('Script tags:', page.total)
+          print('Inline scripts:', page.inline)
+          print('External scripts:', len(page.scripts))
+          for src in page.scripts:
+              url = urlsplit(src)
+              if url.scheme == 'https' and url.hostname == 'abs.twimg.com' and re.fullmatch(r'/responsive-web/client-web/main\.[A-Za-z0-9_-]+\.js', url.path) and not url.query and not url.fragment and not url.username and not url.password:
+                  main.add(src)
+          print('Exact main.js candidates:', len(main))
+          for src in sorted(main):
+              print('Main script:', src)
+          # List only known public static CDN paths; omit query strings and
+          # unknown hosts/paths so no arbitrary response data enters CI logs.
+          for src in page.scripts[:100]:
+              url = urlsplit(src)
+              if url.scheme == 'https' and url.hostname == 'abs.twimg.com' and re.fullmatch(r'/responsive-web/client-web/[A-Za-z0-9_.-]+\.js', url.path):
+                  print('Static script:', url.path)
+              else:
+                  print('Other external script (URL omitted)')
+          PY
+            echo 'Diagnostic complete. No API calls or publication performed.'
           elif [[ "$status" == 403 || "$status" == 429 ]]; then
             echo 'Access refused or rate limited; stopped.'
           else
-            echo 'Diagnostic complete. No API calls or publication performed.'
+            echo 'Unexpected HTTP status; stopped.'
           fi
   collect:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'diagnose' }}
