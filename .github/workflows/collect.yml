@@ -5,11 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = past date, isolated server storage; live = normal run'
+        description: 'test = past date; live = normal run; diagnose = public HTTP connectivity only'
         type: choice
         options:
           - test
           - live
+          - diagnose
         default: test
       test_publish:
         description: "Test only: actually publish both posts to X"
@@ -72,7 +73,27 @@ env:
   TEST_POST_PREFIX: ${{ vars.TEST_POST_PREFIX || '[TEST] ' }}
   PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (inputs.mode == 'live' && vars.ALLOW_MANUAL_PUBLISH == 'true')) }}
 jobs:
+  diagnose:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' }}
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Diagnose public HTTP connectivity
+        shell: bash
+        run: |
+          set +e
+          status=$(curl --max-time 20 --silent --show-error --output /dev/null --write-out '%{http_code}' https://x.com/)
+          result=$?
+          printf 'curl exit code: %s\nHTTP status: %s\n' "$result" "$status"
+          if [[ "$result" != 0 ]]; then
+            echo 'Network or protocol error; stopped.'
+          elif [[ "$status" == 403 || "$status" == 429 ]]; then
+            echo 'Access refused or rate limited; stopped.'
+          else
+            echo 'Diagnostic complete. No API calls or publication performed.'
+          fi
   collect:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'diagnose' }}
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
     env:
