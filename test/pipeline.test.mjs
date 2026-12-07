@@ -69,3 +69,12 @@ test('duplicate individual winner is skipped; rate limit stops later quotes and 
   renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async()=>{}});
  assert.equal(result.failed,true);assert.deepEqual(calls,['2']);assert.deepEqual(report.publication.winner.items.map(i=>i.state),['already-claimed','review_required','skipped']);assert.equal(report.publication.top.state,'skipped');
 }));
+
+test('winner failure records the stage and sanitized reason while image delivery succeeds',()=>withDir(async c=>{
+ const report=sample();report.mode='live';report.publication.winner='disabled';c.bufferKey='secret-value';
+ const res=await finalize(report,c,{today:day,publishWinnerPosts:true,claimFn:async()=>true,
+  publisher:{quote:async()=>{throw Object.assign(Error('Quote rejected: secret-value'),{stage:'create-post'})},upload:async()=> 'asset',post:async()=> '99'},
+  renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async()=>{}});
+ const saved=JSON.parse(await fs.readFile(path.join(c.output,day+'.json'),'utf8'));
+ assert.equal(res.failed,true);assert.equal(saved.publication.winner.items[0].stage,'create-post');assert.equal(saved.publication.winner.items[0].reason,'Quote rejected: [redacted]');assert.equal(saved.publication.top.id,'99');
+}));
