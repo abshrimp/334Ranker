@@ -43,7 +43,7 @@ try {
       console.warn('Publication disabled: '+publishProblem);
     }
   }
-  if(!historical&&c.publish&&mode==='live'&&c.observationBeforeMinutes>0){
+  if(!historical&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
   if(!historical)await waitUntil(scheduled-c.prepareBeforeMs);

@@ -5,9 +5,9 @@ import {waitUntil} from './settings.mjs';
 export async function notifyObservation(c,report,target,{
  now=Date.now,wait=waitUntil,claimFn=claim,makePublisher=()=>new Publisher(c)
 }={}){
- if(!c.publish||report.mode!=='live'||!c.observationBeforeMinutes||!c.observationText?.trim())return {state:'skipped',reason:'disabled'};
+ if(!c.publish||report.mode!=='live'||!c.observationBeforeSeconds||!c.observationText?.trim())return {state:'skipped',reason:'disabled'};
  if(now()>=target)return {state:'skipped',reason:'target-passed'};
- const due=target-c.observationBeforeMinutes*60000;
+ const due=target-c.observationBeforeSeconds*1000;
  try{
   await wait(due);
   if(now()>=target)return {state:'skipped',reason:'target-passed'};

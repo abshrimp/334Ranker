@@ -173,7 +173,7 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `PAGE_COUNT` | `30` | 1ページの要求件数 |
 | `MAX_PAGES` | `30` | 最大検索ページ数 |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |
-| `OBSERVATION_BEFORE_MINUTES` | `2` | 観測開始通知を基準時刻の何分前に送信するか（`0` で無効） |
+| `OBSERVATION_BEFORE_SECONDS` | `120` | 観測開始通知を基準時刻の何秒前に送信するか（`0` で無効） |
 | `OBSERVATION_TEXT` | `334観測中 ({date})` | 観測開始通知文（`{date}` は YYYY/MM/DD 形式の対象日） |
 | `ERROR_TEXT` | 本日の334集計結果を正常に投稿できませんでした。 | 画像投稿未完了時の通知文（`{date}` は対象タイムゾーンの日付） |
 | `IMAGE_SCALE` | `3` | PNG の解像度倍率 |
