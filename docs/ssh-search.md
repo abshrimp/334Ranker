@@ -24,13 +24,13 @@ Mac などの管理端末で専用鍵を作成します。
 ssh-keygen -t ed25519 -f ~/.ssh/334ranker_actions -N ''
 ```
 
-VM の ~/.ssh/authorized_keys に、固定コマンド付き公開鍵を追加します。以下はユーザー ubuntu の例です。パスと公開鍵は実環境に合わせてください。
+VM の `~/.ssh/authorized_keys` に、固定コマンド付き公開鍵を追加します。以下はユーザー ubuntu の例です。パスと公開鍵は実環境に合わせてください。
 
 ```text
 restrict,command="/usr/bin/xvfb-run -a /home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --chrome-profile /home/ubuntu/.334ranker-chrome --headed" ssh-ed25519 AAAA... 334ranker-actions
 ```
 
-専用鍵に任意コマンドの実行権限を付与しないでください。VM の SSH ポートへの接続を許可し、ホスト鍵は信頼済み接続を通じて検証します。非標準ポートの known_hosts は [host]:port 形式です。
+専用鍵に任意コマンドの実行権限を付与しないでください。VM の SSH ポートへの接続を許可し、ホスト鍵は信頼済み接続を通じて検証します。非標準ポートの `known_hosts` は `[host]:port` 形式です。
 
 <details>
 <summary>旧セッション方式（Patchright）</summary>
@@ -49,12 +49,12 @@ restrict,command="/home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/
 
 | 種別 | 名前 | 値 |
 | --- | --- | --- |
-| Variable | X_SEARCH_BACKEND | ssh |
-| Variable | X_SEARCH_SSH_PORT | 22（任意） |
-| Secret | X_SEARCH_SSH_HOST | VM の DNS 名 / IP |
-| Secret | X_SEARCH_SSH_USER | VM のユーザー |
-| Secret | X_SEARCH_SSH_PRIVATE_KEY | 専用秘密鍵 |
-| Secret | X_SEARCH_SSH_KNOWN_HOSTS | 検証済みホスト鍵 |
+| Variable | `X_SEARCH_BACKEND` | ssh |
+| Variable | `X_SEARCH_SSH_PORT` | 22（任意） |
+| Secret | `X_SEARCH_SSH_HOST` | VM の DNS 名 / IP |
+| Secret | `X_SEARCH_SSH_USER` | VM のユーザー |
+| Secret | `X_SEARCH_SSH_PRIVATE_KEY` | 専用秘密鍵 |
+| Secret | `X_SEARCH_SSH_KNOWN_HOSTS` | 検証済みホスト鍵 |
 
 ```bash
 gh secret set X_SEARCH_SSH_PRIVATE_KEY < ~/.ssh/334ranker_actions
@@ -64,7 +64,7 @@ gh secret set X_SEARCH_SSH_USER
 gh variable set X_SEARCH_BACKEND --body ssh
 ```
 
-X_SEARCH_SESSION_JSON は不要です。Buffer・Cloudflare の認証情報は Actions にのみ配置します。
+`X_SEARCH_SESSION_JSON` は不要です。Buffer・Cloudflare の認証情報は Actions にのみ配置します。
 
 ## 確認・運用
 
@@ -85,5 +85,5 @@ Actions の Collect 334 を mode=test・`test_publish`=false・終了済みの�
 - NTP の補正値を単調時計に反映します。外部 NTP が利用できない場合は VM の OS 同期状態を確認し、信頼できる時刻源がなければ停止します。
 - 同時実行をロックし、VM の処理時間は最大65分。SSH/CDP の診断 PNG はありません。
 
-Actions と VM のコードは互換性のあるバージョンに更新してください。ローカル方式に戻す場合は X_SEARCH_BACKEND=local と有効なセッション Secret が必要です。
+Actions と VM のコードは互換性のあるバージョンに更新してください。ローカル方式に戻す場合は `X_SEARCH_BACKEND=local` と有効なセッション Secret が必要です。
 

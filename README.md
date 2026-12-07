@@ -75,7 +75,7 @@ Settings → Secrets and variables → Actions に登録します。
 | `RESULT_SERVER_URL` | Worker の HTTPS URL |
 | `RESULT_SERVER_TOKEN` | 受信・重複投稿防止用トークン |
 | `BUFFER_API_KEY` | Buffer API キー（投稿時） |
-| X_SEARCH_SESSION_JSON | ローカル検索用セッション（local のみ） |
+| `X_SEARCH_SESSION_JSON` | ローカル検索用セッション（local のみ） |
 
 投稿する場合は Buffer に X を連携し、[API キー](https://publish.buffer.com/settings/api) と [組織・チャンネル ID](https://developers.buffer.com/guides/getting-started.html) を取得します。Variables に `BUFFER_ORGANIZATION_ID`、`BUFFER_CHANNEL_ID`、`PUBLISH_ENABLED=true` を設定してください。
 
@@ -83,15 +83,15 @@ Settings → Secrets and variables → Actions に登録します。
 
 | 方式 | 設定・手順 |
 | --- | --- |
-| SSH / CDP | X_SEARCH_BACKEND=ssh。[VM のセットアップ](docs/ssh-search.md) |
-| ローカル（既定） | X_SEARCH_BACKEND=local。[セッションの作成](x_search/README.md#セッション方式patchright) |
+| SSH / CDP | `X_SEARCH_BACKEND=ssh`。[VM のセットアップ](docs/ssh-search.md) |
+| ローカル（既定） | `X_SEARCH_BACKEND=local`。[セッションの作成](x_search/README.md#セッション方式patchright) |
 
 SSH 方式では Linux VM で検索し、Actions（macOS）で集計・画像生成・投稿・保存を行います。CDP 方式の Chrome は画面表示ありで起動し、Xvfb を利用します。
 
-ローカル方式は `x_session.json` の内容を Secret に登録します。
+ローカル方式はリポジトリのルートからセッションを Secret に登録します。
 
 ```bash
-gh secret set X_SEARCH_SESSION_JSON < x_session.json
+gh secret set X_SEARCH_SESSION_JSON < x_search/x_session.json
 ```
 
 認証情報や専用 Chrome プロファイルを公開・コミットしないでください。
@@ -123,7 +123,7 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 
 | Header | 値 |
 | --- | --- |
-| Authorization | Bearer <GitHub PAT> |
+| Authorization | `Bearer <GitHub PAT>` |
 | Accept | application/vnd.github+json |
 | Content-Type | application/json |
 | X-GitHub-Api-Version | 2022-11-28 |
@@ -152,11 +152,11 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `EARLY_SEARCH_WAIT_MS` | 3000 | 速報開始（ms、0で無効） |
 | `SEARCH_WAIT_MS` | 61000 | 本検索開始（ms） |
 | `CLOCK_MAX_ERROR_MS` | 500 | 時刻補正の警告・精度基準（ms） |
-| X_SEARCH_BACKEND | local | local / ssh |
-| X_SEARCH_SSH_PORT | 22 | SSH ポート |
-| X_SEARCH_PREPARE_BEFORE_SECONDS | 120 | 検索前の準備時間（秒） |
-| X_SEARCH_MAX_SCROLL | 30 | 最大スクロール数 |
-| X_SEARCH_SCROLL_WAIT_MS | 2500 | スクロール間隔（ms） |
+| `X_SEARCH_BACKEND` | local | local / ssh |
+| `X_SEARCH_SSH_PORT` | 22 | SSH ポート |
+| `X_SEARCH_PREPARE_BEFORE_SECONDS` | 120 | 検索前の準備時間（秒） |
+| `X_SEARCH_MAX_SCROLL` | 30 | 最大スクロール数 |
+| `X_SEARCH_SCROLL_WAIT_MS` | 2500 | スクロール間隔（ms） |
 | `TOP_N` | 30 | 画像掲載順位 |
 | `SPECIAL_RESULT_MS` | 334 | 特別掲載の記録（ms） |
 | `SPECIAL_RANK` | 334 | 特別掲載順位 |
@@ -232,6 +232,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e './x_search[cdp]' pytest playwright
 python -m playwright install chromium
+python -m patchright install chrome
 python -m pytest x_search/tests
 bash scripts/setup-renderer.sh
 npm test
