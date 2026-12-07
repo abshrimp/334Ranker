@@ -42,9 +42,12 @@ export async function render(report,c,{avatars=true}={}){
   const args=[renderer,input,output];
   if(process.env.RANKING_FONT_PATH)args.push(process.env.RANKING_FONT_PATH);
   const env=Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','DEVELOPER_DIR','SDKROOT'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
-  await exec('/usr/bin/swift',args,{env,timeout:c.renderTimeoutMs??120000,maxBuffer:1000000});
+  const {stdout}=await exec('/usr/bin/swift',args,{env,timeout:c.renderTimeoutMs??120000,maxBuffer:1000000});
+  const height=Number(stdout.trim());
+  const minHeight=layout.titleHeight+layout.headerHeight+layout.rowHeight*model.rows.length;
+  if(!Number.isSafeInteger(height)||height<minHeight||layout.width*height*c.scale*c.scale>64_000_000)throw Error('Unexpected renderer height');
   const data=await fs.readFile(output);
-  if(data.length<24||data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||data.readUInt32BE(16)!==layout.width*c.scale||data.readUInt32BE(20)!==(layout.titleHeight+layout.headerHeight+layout.rowHeight*model.rows.length)*c.scale)throw Error('Unexpected PNG dimensions or format');
+  if(data.length<24||data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||data.readUInt32BE(16)!==layout.width*c.scale||data.readUInt32BE(20)!==height*c.scale)throw Error('Unexpected PNG dimensions or format');
   await fs.rename(output,png);
   return {png,data};
  }finally{await fs.rm(tmp,{recursive:true,force:true});}

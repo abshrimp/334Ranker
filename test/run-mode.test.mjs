@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {settings} from '../src/settings.mjs';
+import {settings,liveQuery} from '../src/settings.mjs';
 import {selectRun,isolateTest} from '../src/run-mode.mjs';
 const c=settings({}), now=Date.parse('2026-12-07T02:00:00+09:00');
 test('blank date uses today JST for test and live; test skips waits after the window',()=>{
@@ -83,3 +83,15 @@ test('live delays and historical replays preserve the same fixed cutoff',()=>{
 });
 
 test('removed or unknown options fail instead of silently starting a full run',()=>{assert.throws(()=>selectRun(c,['--collect-only'],{},now),/Unknown command-line option/);});
+
+test('live and replay searches use the same bounded query even when execution is delayed',()=>{
+ const date='2026-12-07',late=Date.parse(date+'T17:28:00+09:00');
+ const expected='"334" since_time:1796582039 -filter:retweets until_time:1796582100';
+ for(const mode of ['live','test']){
+  const r=selectRun(c,[date],{RUN_MODE:mode},late);
+  assert.equal(liveQuery(r.target,c),expected);
+ }
+ const custom=settings({TARGET_TIME:'03:34:00.123',SEARCH_END_OFFSET_MS:'1500'});
+ const r=selectRun(custom,[date],{RUN_MODE:'live'},late);
+ assert.equal(liveQuery(r.target,custom),'"334" since_time:1796582040 -filter:retweets until_time:1796582042');
+});
