@@ -58,3 +58,34 @@ test('native X quote uses documented Twitter retweet metadata and no media',asyn
  await assert.rejects(p.quote('winner','invalid'),/Invalid quoted post ID/);
  assert.equal(mutations,1);
 });
+
+test('quote reports sanitized mutation error and does not replay creation',async()=>{
+ let creates=0;
+ const p=new Publisher(c,async(_,o)=>{
+  const {query}=JSON.parse(o.body);if(query.includes('query Channels'))return json(channels);
+  creates++;return json({data:{createPost:{message:'Quote unavailable; key=mock-key'}}});
+ },async()=>{});
+ await assert.rejects(p.quote('winner','12345'),e=>e.stage==='create-post'&&e.message.includes('Quote unavailable')&&!e.message.includes('mock-key'));
+ assert.equal(creates,1);
+});
+test('read-only channel and delivery checks retry transient failures without recreating a post',async()=>{
+ let checks=0,creates=0,polls=0;
+ const p=new Publisher(c,async(_,o)=>{
+  const {query}=JSON.parse(o.body);
+  if(query.includes('query Channels'))return ++checks===1?new Response('',{status:503}):json(channels);
+  if(query.includes('mutation CreatePost')){creates++;return json({data:{createPost:{post:{id:'buffer-post',status:'sending'}}}});}
+  if(++polls===1)throw new TypeError('temporary network failure');
+  return json({data:{post:sent}});
+ },async()=>{});
+ assert.equal(await p.quote('winner','12345'),id);assert.equal(checks,2);assert.equal(creates,1);assert.equal(polls,2);
+});
+for(const status of [401,403,429,503])test('ambiguous mutation HTTP '+status+' is never replayed',async()=>{
+ let creates=0;
+ const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):(creates++,new Response('',{status})),async()=>{});
+ await assert.rejects(p.quote('winner','12345'),e=>e.stage==='create-post'&&e.status===status);assert.equal(creates,1);
+});
+test('GraphQL mutation error details are retained without retry',async()=>{
+ let creates=0;
+ const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):(creates++,json({errors:[{message:'Quote metadata rejected',extensions:{code:'BAD_USER_INPUT'}}]})),async()=>{});
+ await assert.rejects(p.quote('winner','12345'),e=>e.stage==='create-post'&&e.message.includes('Quote metadata rejected'));assert.equal(creates,1);
+});
