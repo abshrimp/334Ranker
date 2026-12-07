@@ -47,8 +47,7 @@ try {
   if(!historical&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
-  if(!historical)await waitUntil(scheduled-c.prepareBeforeMs);
-  if(!historical&&Date.now()>scheduled)console.warn(`Search preparation finished ${Date.now()-scheduled} ms after planned time`);
+  if(!historical&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
   if(!historical)await waitUntil(scheduled);
   const searchStarted=Date.now();
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
