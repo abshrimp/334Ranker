@@ -79,10 +79,6 @@ jobs:
       cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
-    env:
-      CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-      REQUIRE_APPLE_EMOJI: 'true'
-      PYTHON_PATH: .venv/bin/python
     steps:
       - uses: actions/checkout@v5
         with:
@@ -90,17 +86,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Test
-        run: npm test
       - name: Prepare renderer
         id: renderer
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
         shell: bash
         run: bash scripts/setup-renderer.sh
+      - name: Test
+        run: npm test
       - name: Recover saved artifact (manual only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' }}
         uses: actions/download-artifact@v7

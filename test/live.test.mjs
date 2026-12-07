@@ -1,23 +1,16 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {settings,targetFor,liveQuery,waitUntil} from '../src/settings.mjs';import {rankLive,displayRows} from '../src/live-ranking.mjs';import {EPOCH,graphqlRows} from '../src/collector.mjs';import {rankingHtml} from '../src/render.mjs';import {claim,deliver} from '../src/delivery.mjs';
+import {settings,targetFor,liveQuery,waitUntil} from '../src/settings.mjs';import {rankLive,displayRows} from '../src/live-ranking.mjs';import {EPOCH,graphqlRows} from '../src/collector.mjs';import {rankingModel,layout} from '../src/render.mjs';import {claim,deliver} from '../src/delivery.mjs';
 const c=settings({}),day='2026-12-07',t=targetFor(day,c);const row=(ms,u,text='334')=>({id:String(((BigInt(t+ms)-EPOCH)<<22n)+BigInt(u)),userId:String(u),username:`u${u}`,displayName:'<sample>',text});
 test('millisecond bounds, search buffer excluded, ties, duplicate participant',()=>{const r=rankLive(day,[row(-11,1),row(-10,2),row(-1,3),row(1,4),row(0,5),row(3,5),row(10001,6),row(10000,7),row(2,8,'334!'),row(1,9)],t,t+10000,c);assert.deepEqual(r.ranking.map(x=>[x.elapsedMs,x.rank]),[[1,1],[1,1],[3,3],[10000,4]]);assert.equal(r.validPosts,5);assert.match(liveQuery(t,c),new RegExp(`since_time:${Math.floor((t-10)/1000)}`));assert.ok(!liveQuery(t,c).includes('until_time'));});
 test('wait and configurable numbers',async()=>{let now=1000;await waitUntil(3500,{now:()=>now,sleep:async ms=>{now+=ms}});assert.equal(now,3500);assert.equal(settings({TOP_N:'7',SEARCH_WAIT_MS:'8000'}).top,7);assert.throws(()=>settings({PAGE_COUNT:'0'}));});
-test('HTML preserves table and escapes display names, shows special rows',async()=>{const r=rankLive(day,[row(0,1),row(2,2),row(334,3)],t,t+10000,c);const x={...c,top:1,specialRank:99};assert.equal(displayRows(r,x).length,2);const html=await rankingHtml(r,x,{avatars:false});assert.match(html,/Result \[sec\]/);assert.match(html,/&lt;sample&gt;/);assert.match(html,/0\.334/);assert.match(html,/2026\/12\/07/);});
+test('native model preserves special rows, literal names and date',async()=>{const r=rankLive(day,[row(0,1),row(2,2),row(334,3)],t,t+10000,c);const x={...c,top:1,specialRank:99};assert.equal(displayRows(r,x).length,2);const model=await rankingModel(r,x,{avatars:false});assert.equal(model.rows.length,2);assert.equal(model.rows[0].name,'<sample>');assert.equal(model.rows[1].result,'0.334');assert.match(model.title,/2026\/12\/07/);});
 test('compact GraphQL tweet details',()=>{const body={data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[{type:'TimelineAddEntries',entries:[{content:{itemContent:{tweet_results:{result:{rest_id:'123',details:{full_text:'334'},core:{user_results:{result:{rest_id:'10',core:{name:'Test',screen_name:'test'}}}}}}}}}]}]}}}}};assert.equal(graphqlRows(body)[0].displayName,'Test');assert.equal(graphqlRows(body)[0].text,'334');});
 test('delivery and duplicate claim response',async()=>{const conf={...c,receiver:'https://example.test/api',token:'mock'};let n=0;const fetcher=async(u,o)=>{n++;assert.equal(u.origin,'https://example.test');assert.equal(o.headers.Authorization,'Bearer mock');return new Response('{}',{status:n===1?409:201})};assert.equal(await claim(conf,day,'winner','test',fetcher),false);await deliver(conf,{day},{csv:'test'},'test',fetcher);});
-test('supplied CSS palette and original table structure',async()=>{
+test('native model keeps original palette and geometry',async()=>{
  const r=rankLive(day,[row(0,1),row(2,2),row(334,3)],t,t+10000,c);
- const html=await rankingHtml(r,c,{avatars:false});
- assert.match(html,/\.s5 \{ background-color:#efefef; \}/);
- assert.match(html,/\.s7 \{ color:#ff7f50; \}/);
- assert.match(html,/\.s8 \{ color:#ff0000; \}/);
- assert.match(html,/\.s9 \{ color:#008000; \}/);
- assert.match(html,/class="s5 s8 time">0\.000/);
- assert.match(html,/class="s3 s7 time">0\.002/);
- assert.match(html,/class="s5 s9 time">0\.334/);
- assert.match(html,/style="width:250px;"/);
- assert.match(html,/style="height:29px"/);
+ const m=await rankingModel(r,c,{avatars:false});
+ assert.deepEqual(m.rows.map(r=>[r.background,r.resultColor,r.result]),[['#efefef','#ff0000','0.000'],['#ffffff','#ff7f50','0.002'],['#efefef','#008000','0.334']]);
+ assert.deepEqual(layout.columns,[45,35,250,170,89]);assert.equal(layout.width,589);assert.equal(layout.rowHeight,29);
 });
 
 test('latest eligible post per user wins regardless of order; same millisecond chooses larger snowflake',()=>{

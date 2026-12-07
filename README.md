@@ -186,7 +186,7 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 
 | 保存先 | 内容 |
 | --- | --- |
-| GitHub Actions Artifacts | JSON / CSV / HTML / PNG |
+| GitHub Actions Artifacts | JSON / CSV / PNG |
 | Cloudflare D1 | 集計結果・順位・投稿状態・投稿予約 |
 | Cloudflare R2 | JSON / CSV / PNG |
 
@@ -204,11 +204,11 @@ Worker の更新は `worker/` でマイグレーションを適用してから�
 
 ## 開発
 
-Node.js 22.13 以上、Python、Playwright、Chrome が必要です。
+Node.js 22.13 以上と macOS の Swift（AppKit / CoreText / ImageIO）が必要です。PNG を直接生成し、Apple Color Emoji と Noto Sans JP（未導入時はシステムフォント）を使います。長い名前は列幅で省略します。画像生成にブラウザは不要です。任意のフォントファイルを使う場合は `RANKING_FONT_PATH` を指定してください。
 
 ```bash
+bash scripts/setup-renderer.sh
 npm test
-python3 -m pip install -r requirements-render.txt
 ```
 
 ```bash
@@ -226,7 +226,6 @@ node finalize.mjs results/YYYY-MM-DD.json
 | --- | --- |
 | `src/` | 検索・集計・描画・投稿・転送 |
 | `scripts/` | 画像生成・セットアップ・実行結果の要約 |
-| `templates/` | ランキング画像のスタイル |
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |
 | `.github/workflows/` | GitHub Actions |

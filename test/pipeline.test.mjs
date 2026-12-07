@@ -13,12 +13,10 @@ test('split render stage posts after PNG, then delivers final report',()=>withDi
 test('partial results and failed rendering still get delivered without posting',()=>withDir(async c=>{c.renderAttempts=1;const report=sample();report.paginationExhausted=false;let sent=false;const res=await finalize(report,c,{today:day,renderFn:async()=>{throw Error('render failed')},makePublisher:async()=>assert.fail('unexpected publication'),deliverFn:async(_,r,files)=>{assert.equal(r.renderError,'render failed');assert.equal(files.png,undefined);sent=true}});assert.equal(res.failed,true);assert.equal(sent,true);}));
 test('winner reservation does not prevent independent top publication',()=>withDir(async c=>{const report=sample();assert.equal(await publishOnce(c,report,'winner',async()=>assert.fail('duplicate post'),async()=>false),false);assert.equal(canPublishTop(c,report,day),true);assert.equal(canPublishTop(c,sample(),'2026-12-08'),false);}));
 test('prepare timing is configurable',()=>{assert.equal(settings({}).prepareBeforeMs,120000);assert.equal(settings({PREPARE_BEFORE_MS:'60000'}).prepareBeforeMs,60000);assert.throws(()=>settings({PREPARE_BEFORE_MS:'-1'}));});
-test('Apple emoji stylesheet and explicit medal font',async()=>{
- const {rankingHtml}=await import('../src/render.mjs');
- const report=sample();report.ranking[0].displayName='sample';
- const html=await rankingHtml(report,settings({}),{avatars:false});
- assert.match(html,/\.medal \{ font-family: "Apple Color Emoji"/);
- assert.match(html,/<span class="medal">/);
+test('native model marks medal glyphs for Apple Color Emoji',async()=>{
+ const {rankingModel}=await import('../src/render.mjs');
+ const m=await rankingModel(sample(),settings({}),{avatars:false});
+ assert.equal(m.rows[0].rank,'🏆');assert.equal(m.rows[0].medal,true);
 });
 test('winner failure still allows an independent image post',()=>withDir(async c=>{const report=sample();report.publication.winner={state:'review_required',reason:'response lost'};let posted=0;await finalize(report,c,{today:day,renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),claimFn:async()=>true,publisher:{upload:async()=> '3',post:async()=>{posted++;return '4'}},deliverFn:async()=>{}});assert.equal(posted,1);assert.equal(report.publication.top.id,'4');}));
 for(const status of [401,403,429])test(`winner ${status} stops further X writes, but renders and delivers`,()=>withDir(async c=>{const report=sample();report.publication.winner={state:'review_required',httpStatus:status};let delivered=false;await finalize(report,c,{today:day,renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),makePublisher:async()=>assert.fail('must not publish'),deliverFn:async()=>{delivered=true}});assert.equal(report.publication.top.state,'skipped');assert.equal(delivered,true);}));
@@ -28,15 +26,14 @@ test('delivery failure leaves local report and finalization marker',()=>withDir(
 test('existing top claim state prevents another mutation',()=>withDir(async c=>{for(const state of ['reserved','posted','review_required']){const report=sample();report.publication.top={state};assert.equal(canPublishTop(c,report,day),false);}}));
 test('temporary media failure retries upload, never public post creation',()=>withDir(async c=>{const report=sample();let upload=0,post=0;const res=await finalize(report,c,{today:day,wait:async()=>{},renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),claimFn:async()=>true,publisher:{upload:async()=>{if(++upload<3)throw Object.assign(Error('temporary'),{status:503});return '3'},post:async()=>{post++;throw Object.assign(Error('uncertain'),{status:503})}},deliverFn:async()=>{}});assert.equal(upload,3);assert.equal(post,1);assert.equal(res.failed,true);assert.equal(report.publication.top.state,'review_required');}));
 
-test('ranking renders Name, ID and Result in order without Source',async()=>{
- const {rankingHtml}=await import('../src/render.mjs');
+test('native model has Name, ID and Result in order without Source',async()=>{
+ const {rankingModel}=await import('../src/render.mjs');
  const report=sample();Object.assign(report.ranking[0],{displayName:'<sample>',username:'example_123',source:'Twitter for iPhone'});
- const html=await rankingHtml(report,settings({}),{avatars:false});
- assert.match(html,/>Name<\/td><td[^>]*>ID<\/td><td[^>]*>Result \[sec\]<\/td>/);
- assert.match(html,/class="s5 name">&lt;sample&gt;<\/td><td class="s5 user-id">@example_123<\/td><td class="s5 s8 time">0\.000<\/td>/);
- assert.doesNotMatch(html,/Twitter for iPhone|>Source<\/td>/);
+ const m=await rankingModel(report,settings({}),{avatars:false});
+ assert.deepEqual(m.headers,['Rank','','Name','ID','Result [sec]']);
+ assert.equal(m.rows[0].name,'<sample>');assert.equal(m.rows[0].username,'@example_123');assert.equal(m.rows[0].result,'0.000');assert.ok(!('source' in m.rows[0]));
  report.ranking[0].username=null;
- assert.match(await rankingHtml(report,settings({}),{avatars:false}),/class="s5 user-id">—<\/td>/);
+ assert.equal((await rankingModel(report,settings({}),{avatars:false})).rows[0].username,'—');
 });
 
 test('winner links use the screen name and safely fall back when unavailable',()=>{
