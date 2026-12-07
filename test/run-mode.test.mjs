@@ -3,17 +3,21 @@ import assert from 'node:assert/strict';
 import {settings} from '../src/settings.mjs';
 import {selectRun,isolateTest} from '../src/run-mode.mjs';
 const c=settings({}), now=Date.parse('2026-12-07T02:00:00+09:00');
-test('02:00 JST test defaults to previous JST day and skips both waits',()=>{
- const r=selectRun(c,[],{RUN_MODE:'test'},now);
- assert.equal(r.day,'2026-12-06');assert.equal(r.replay,true);
- assert.equal(r.target,Date.parse('2026-12-06T03:34:00.000+09:00'));
- assert.equal(r.scheduled,Date.parse('2026-12-06T03:35:01.000+09:00'));
- assert.equal(r.cutoff,Date.parse('2026-12-06T03:34:59.999+09:00'));
+test('blank date uses today JST for test and live; test skips waits after the window',()=>{
+ const late=Date.parse('2026-12-07T03:35:01+09:00');
+ for(const mode of ['test','live']){
+  const r=selectRun(c,[''],{RUN_MODE:mode},late);
+  assert.equal(r.day,'2026-12-07');assert.equal(r.replay,mode==='test');
+  assert.equal(r.target,Date.parse('2026-12-07T03:34:00.000+09:00'));
+  assert.equal(r.scheduled,late);
+  assert.equal(r.cutoff,Date.parse('2026-12-07T03:34:59.999+09:00'));
+ }
+ assert.throws(()=>selectRun(c,[],{RUN_MODE:'test'},now),/has not ended/);
 });
-test('explicit date and environment offset, including year rollover',()=>{
+test('explicit historical date and JST year rollover',()=>{
  assert.equal(selectRun(c,['--test','2026-12-05'],{},now).day,'2026-12-05');
- assert.equal(selectRun(c,['--test'],{TEST_DAYS_AGO:'2'},now).day,'2026-12-05');
- assert.equal(selectRun(c,['--test'],{},Date.parse('2027-01-01T02:00:00+09:00')).day,'2026-12-31');
+ assert.equal(selectRun(c,['--test'],{},Date.parse('2027-01-01T04:00:00+09:00')).day,'2027-01-01');
+ assert.equal(selectRun(c,[],{RUN_MODE:'live'},Date.parse('2026-12-31T15:00:00Z')).day,'2027-01-01');
 });
 test('test today after target is a fixed replay; unfinished window is rejected',()=>{
  assert.throws(()=>selectRun(c,['--test','2026-12-07'],{},now),/has not ended/);

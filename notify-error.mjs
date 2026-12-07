@@ -6,8 +6,7 @@ import {atomicWrite} from './src/report.mjs';
 import {notifyError} from './src/error-notification.mjs';
 
 const env=process.env,mode=env.RUN_MODE==='test'?'test':'live',today=jstDay();
-const daysAgo=Number(env.TEST_DAYS_AGO||'1');
-const fallbackDay=env.TARGET_DAY||(mode==='test'&&Number.isSafeInteger(daysAgo)&&daysAgo>=0&&daysAgo<=3650?jstDay(Date.now()-daysAgo*86400000):today);
+const fallbackDay=env.TARGET_DAY||today;
 const runId=env.GITHUB_RUN_ID?`${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=env.GITHUB_RUN_ID?`github-${env.GITHUB_RUN_ID}`:`local-${runId}`;
 const testPublish=env.TEST_PUBLISH_ENABLED==='true';

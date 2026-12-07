@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = past date; live = manual run; scheduled = external daily trigger'
+        description: 'test = replay completed window; live = manual run; scheduled = external daily trigger'
         type: choice
         options:
           - test
@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       day:
-        description: 'Target JST date (YYYY-MM-DD; blank = yesterday for test, today for live)'
+        description: 'Target JST date (YYYY-MM-DD; blank = today for both test and live)'
         required: false
         type: string
       recovery_run_id:
@@ -120,7 +120,6 @@ jobs:
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-          TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
         run: node collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
         id: report
@@ -154,7 +153,6 @@ jobs:
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-          TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
         run: node notify-error.mjs
       - name: Save final artifact even on failure
         id: artifact

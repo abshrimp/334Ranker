@@ -7,9 +7,7 @@ export function selectRun(c,args=[],env=process.env,now=Date.now()){
   if(!['test','live'].includes(mode))throw Error('Invalid RUN_MODE');
   const supplied=args.filter(a=>a&&!a.startsWith('--'));
   if(supplied.length>1)throw Error('Specify at most one target date');
-  const daysAgo=Number(env.TEST_DAYS_AGO||'1');
-  if(mode==='test'&&(!Number.isSafeInteger(daysAgo)||daysAgo<0||daysAgo>3650))throw Error('Invalid TEST_DAYS_AGO');
-  const day=supplied[0]||(mode==='test'?jstDay(now-daysAgo*86400000):jstDay(now));
+  const day=supplied[0]||jstDay(now);
   const target=targetFor(day,c),scheduled=target+c.waitMs,cutoff=target+c.endMs;
   if(scheduled<=cutoff)throw Error('SEARCH_WAIT_MS must be greater than SEARCH_END_OFFSET_MS');
   if(mode==='test'&&now<scheduled)throw Error('Test target window has not ended (JST)');

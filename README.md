@@ -100,13 +100,13 @@ Android 版の非公開 API は仕様変更やアクセス制限の影響を受�
 
 | 入力 | 動作 |
 | --- | --- |
-| `mode: test` | 過去日の集計（既定は前日） |
+| `mode: test` | 集計済み時間帯の再検索（既定は当日 JST） |
 | `mode: live` | 通常の手動集計（既定は当日） |
 | `mode: scheduled` | 当日の外部定期実行 |
-| `day` | 対象日を指定（scheduled は空欄） |
+| `day` | 対象日を指定（空欄は当日 JST、scheduled は空欄） |
 | `test_publish` | テスト時の実投稿を許可（既定は false） |
 
-テスト結果は本番とは別のテーブル・R2 パスに保存されます。`test_publish=true` を指定すると実際に X へ投稿されます。
+当日のテストは検索開始予定時刻（既定 03:35:01 JST）以降に実行できます。それより前は完了済みの過去日を明示してください。テスト結果は本番とは別のテーブル・R2 パスに保存されます。`test_publish=true` を指定すると実際に X へ投稿されます。
 
 ## 定期実行
 
@@ -172,7 +172,6 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `SPECIAL_RANK` | `334` | 特別掲載の順位 |
 | `PAGE_COUNT` | `30` | 1ページの要求件数 |
 | `MAX_PAGES` | `30` | 最大検索ページ数 |
-| `TEST_DAYS_AGO` | `1` | テストの既定遡及日数 |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |
 | `ERROR_TEXT` | 本日の334集計結果を正常に投稿できませんでした。 | 画像投稿未完了時の通知文（`{date}` は対象 JST 日付） |
 | `IMAGE_SCALE` | `3` | PNG の解像度倍率 |
