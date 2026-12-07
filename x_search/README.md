@@ -12,7 +12,7 @@ pip install -e .
 playwright install chromium
 ```
 
-Python 3.10 以上が必要です。コマンドはリポジトリのルート（`334Ranker/`）で実行してください。
+Python 3.10 以上が必要です。コマンドはルート（`x_search/`）で実行してください。
 Windows PowerShell では仮想環境の有効化に `.\.venv\Scripts\Activate.ps1` を使用します。
 
 ## x_session.json の作り方
