@@ -81,9 +81,10 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 | `X_SEARCH_CLIENT_ADID` | `X-Twitter-Client-Adid`（任意） |
 | `X_SEARCH_LIMIT_AD_TRACKING` | `X-Twitter-Client-Limit-Ad-Tracking`（任意、`0` または `1`） |
 | `BUFFER_API_KEY` | Buffer API キー（account:read、posts:read、posts:write、assets:write） |
+| `RESULT_SERVER_URL` | 保存先 Worker の HTTPS URL |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
 
-Variable の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
+Secret の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
 
 投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
 
@@ -160,7 +161,6 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `BUFFER_ORGANIZATION_ID` | 未設定 | Buffer 組織 ID |
 | `BUFFER_CHANNEL_ID` | 未設定 | 投稿先 X チャンネル ID |
 | `ALLOW_MANUAL_PUBLISH` | `false` | 手動 live 実行での投稿許可 |
-| `RESULT_SERVER_URL` | 未設定 | 保存先 Worker の URL |
 | `TARGET_TIME` | `03:34:00.000` | 基準時刻（JST） |
 | `SEARCH_START_OFFSET_MS` | `-10` | 検索開始側の余裕 |
 | `SEARCH_END_OFFSET_MS` | `59999` | 集計終了オフセット |
