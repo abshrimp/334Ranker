@@ -202,7 +202,7 @@ CLI は UTF-8 の JSON 配列を出力します。各要素には以下の項目
 ## ディレクトリ構成
 
 ```text
-334Ranker/
+x_search/
 ├── pyproject.toml
 ├── README.md
 ├── .gitignore
