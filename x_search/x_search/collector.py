@@ -1,0 +1,160 @@
+import asyncio
+import logging
+import random
+from urllib.parse import quote, urlsplit
+from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+from .config import CollectorConfig
+from .errors import AccessError, CollectionError, ResponseError, SessionError, TransientError
+from .parser import parse_search_timeline, timeline_instructions
+from .storage import load_session
+
+log = logging.getLogger(__name__)
+
+
+def check_status(status):
+    if status == 401:
+        raise SessionError('HTTP 401: 再ログインしてください。')
+    if status in (403, 429):
+        raise AccessError(f'HTTP {status}: アクセス制限のため停止しました。自動再試行しません。')
+    if status in (408, 500, 502, 503, 504):
+        raise TransientError(f'HTTP {status}: 一時的な通信エラー。')
+    if status >= 400:
+        raise ResponseError(f'HTTP {status}: 予期しない応答。')
+
+
+def is_login_url(url):
+    path = urlsplit(url).path.rstrip('/')
+    return path in ('/login', '/i/flow/login', '/account/access') or path.startswith('/i/flow/')
+
+
+def is_transient_browser_error(exc):
+    return isinstance(exc, PlaywrightTimeout) or any(s in str(exc) for s in (
+        'ERR_CONNECTION_RESET', 'ERR_CONNECTION_TIMED_OUT', 'ERR_TIMED_OUT',
+        'ERR_NETWORK_CHANGED', 'ERR_INTERNET_DISCONNECTED', 'ERR_CONNECTION_CLOSED',
+        'ERR_NAME_NOT_RESOLVED',
+    ))
+
+
+async def _attempt(p, config, state):
+    collected = {}
+    pending = set()
+    failures = []
+    received = 0
+    browser = None
+    context = None
+    page = None
+    listening = False
+
+    async def handle_response(resp):
+        nonlocal received
+        try:
+            check_status(resp.status)
+            try:
+                data = await asyncio.wait_for(resp.json(), config.response_timeout_ms / 1000)
+            except asyncio.TimeoutError as exc:
+                raise TransientError('検索レスポンスの読み込みがタイムアウトしました。') from exc
+            except PlaywrightError as exc:
+                if is_transient_browser_error(exc):
+                    raise TransientError('検索レスポンスの取得中に一時的な通信エラーが発生しました。') from exc
+                raise ResponseError('検索レスポンスを読み込めません。') from exc
+            except ValueError as exc:
+                raise ResponseError('検索レスポンスを JSON として読み込めません。') from exc
+            if isinstance(data, dict) and data.get('errors'):
+                raise ResponseError('検索 API がエラーを返しました。ログイン状態・アクセス制限を確認してください。')
+            if timeline_instructions(data) is None:
+                raise ResponseError('検索レスポンスの構造が想定と異なります。')
+            received += 1
+            for tweet in parse_search_timeline(data):
+                if tweet.get('id_str'):
+                    collected[tweet['id_str']] = tweet
+        except CollectionError as exc:
+            failures.append(exc)
+        except Exception:
+            failures.append(ResponseError('検索レスポンスの処理中に予期しないエラーが発生しました。'))
+
+    def on_response(resp):
+        url = urlsplit(resp.url)
+        if url.hostname == 'x.com' and config.endpoint_keyword in url.path:
+            try:
+                check_status(resp.status)
+            except CollectionError as exc:
+                failures.append(exc)
+                return
+            task = asyncio.create_task(handle_response(resp))
+            pending.add(task)
+            task.add_done_callback(pending.discard)
+
+    def check_failures():
+        if failures:
+            # Permanent failures take priority over retryable ones.
+            raise next((e for e in failures if not isinstance(e, TransientError)), failures[0])
+        if is_login_url(page.url):
+            raise SessionError('ログインまたはアカウント確認画面に移動しました。手動で確認してください。')
+
+    try:
+        browser = await p.chromium.launch(headless=config.headless, timeout=config.timeout_ms)
+        context = await browser.new_context(storage_state=state, **config.extra_context_args)
+        page = await context.new_page()
+        page.set_default_timeout(config.timeout_ms)
+        page.on('response', on_response)
+        listening = True
+        url = f'https://x.com/search?q={quote(config.query)}&src=typed_query&f=live'
+        response = await page.goto(url, wait_until='domcontentloaded', timeout=config.timeout_ms)
+        check_failures()
+        if response:
+            check_status(response.status)
+        await page.wait_for_timeout(config.initial_wait_ms)
+        check_failures()
+        for i in range(config.max_scroll):
+            await page.mouse.wheel(0, config.scroll_px)
+            await page.wait_for_timeout(config.scroll_wait_ms)
+            check_failures()
+            log.debug('スクロール %d/%d: %d 件', i + 1, config.max_scroll, len(collected))
+        # Stop accepting responses, but finish every response already observed.
+        page.remove_listener('response', on_response)
+        listening = False
+        if pending:
+            await asyncio.gather(*tuple(pending))
+        check_failures()
+        if not received:
+            raise TransientError('SearchTimeline の正常な応答を受信できませんでした。')
+        return list(collected.values())
+    except PlaywrightError as exc:
+        if page is not None:
+            check_failures()
+        if is_transient_browser_error(exc):
+            raise TransientError('ブラウザ操作中に一時的な通信エラーまたはタイムアウトが発生しました。') from exc
+        raise CollectionError('ブラウザ操作に失敗しました。Chromium の導入・設定・起動状態を確認してください。') from exc
+    finally:
+        if listening:
+            try:
+                page.remove_listener('response', on_response)
+            except Exception:
+                log.warning('レスポンス監視の解除に失敗しました。')
+        tasks = tuple(pending)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for resource in (context, browser):
+            if resource is not None:
+                try:
+                    await asyncio.wait_for(resource.close(), config.timeout_ms / 1000)
+                except (PlaywrightError, asyncio.TimeoutError):
+                    log.warning('ブラウザリソースの終了処理に失敗しました。')
+
+
+async def collect(config: CollectorConfig) -> list[dict]:
+    state = load_session(config.session_path)
+    async with async_playwright() as p:
+        delay = config.retry_base_sec
+        for attempt in range(config.max_retries + 1):
+            try:
+                return await _attempt(p, config, state)
+            except TransientError as exc:
+                if attempt >= config.max_retries:
+                    raise TransientError(f'{exc} リトライ上限に達しました。') from exc
+                pause = min(config.retry_max_sec, delay * random.uniform(1, 1.25))
+                log.warning('%s %.1f 秒後に再試行 (%d/%d)', exc, pause, attempt + 1, config.max_retries)
+                await asyncio.sleep(pause)
+                delay = min(config.retry_max_sec, delay * 2)
