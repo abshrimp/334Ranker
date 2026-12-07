@@ -1,0 +1,87 @@
+import argparse
+import asyncio
+import json
+import logging
+import re
+import sys
+from x_search import CollectorConfig, collect
+from x_search.errors import CollectionError
+from x_search.storage import atomic_json
+
+
+def main():
+    parser = argparse.ArgumentParser(description='X search timeline collector')
+    parser.add_argument('--query', required=True)
+    parser.add_argument('--session', default='x_session.json')
+    parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--max-scroll', type=int, default=10)
+    parser.add_argument('--scroll-wait', type=int, default=2500)
+    parser.add_argument('--scroll-px', type=int, default=3000)
+    parser.add_argument('--output', default='-')
+    parser.add_argument('--max-retries', type=int, default=2)
+    parser.add_argument('--retry-base', type=float, default=2.0)
+    parser.add_argument('--retry-max', type=float, default=15.0)
+    parser.add_argument('--timeout', type=int, default=60000)
+    parser.add_argument('--response-timeout', type=int, default=15000)
+    parser.add_argument('--initial-wait', type=int, default=5000)
+    parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--screenshot-dir', help='Save redacted search-page diagnostic PNGs (optional)')
+    parser.add_argument('--start-at-ms', type=int, help='Prepare login and wait until this UNIX timestamp (milliseconds) before searching')
+    parser.add_argument('--ranker', action='store_true', help='Emit NDJSON progress and final status for 334Ranker')
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format='%(levelname)s: %(message)s', stream=sys.stderr)
+    def status(code, **fields):
+        if args.ranker:
+            print(json.dumps({'type': 'status', 'code': code, **fields}, allow_nan=False), flush=True)
+
+    try:
+        config = CollectorConfig(query=args.query, session_path=args.session,
+            headless=args.headless, max_scroll=args.max_scroll, scroll_wait_ms=args.scroll_wait,
+            scroll_px=args.scroll_px, max_retries=args.max_retries, retry_base_sec=args.retry_base,
+            retry_max_sec=args.retry_max, timeout_ms=args.timeout,
+            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        from pathlib import Path
+        if args.output != '-' and Path(args.output).resolve() == Path(args.session).resolve():
+            raise CollectionError('出力先にセッションファイルを指定できません。')
+        if args.ranker and args.output != '-':
+            raise CollectionError('--ranker は標準出力専用です。')
+        pages, exhausted = 0, False
+        def progress(rows, count, complete):
+            nonlocal pages, exhausted
+            pages, exhausted = count, complete
+            print(json.dumps({'type': 'progress', 'tweets': rows, 'pages': count, 'exhausted': False}, ensure_ascii=False, allow_nan=False), flush=True)
+        tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None,
+                                     on_status=status if args.ranker else None))
+        if args.ranker:
+            print(json.dumps({'type': 'final', 'tweets': tweets, 'pages': pages, 'exhausted': exhausted}, ensure_ascii=False, allow_nan=False), flush=True)
+        elif args.output == '-':
+            print(json.dumps(tweets, ensure_ascii=False, indent=2, allow_nan=False))
+        else:
+            atomic_json(args.output, tweets)
+            print(f'{len(tweets)} tweets -> {args.output}', file=sys.stderr)
+        if not tweets:
+            logging.warning('正常な検索応答でしたが、抽出可能な投稿は 0 件です。')
+        return 0
+    except KeyboardInterrupt:
+        print('中断しました。', file=sys.stderr)
+        return 130
+    except CollectionError as exc:
+        match = re.match(r'^HTTP (\d{3}):', str(exc))
+        kind = {'SessionError': 'session-error', 'AccessError': 'access-error', 'ChallengeError': 'challenge-error', 'TransientError': 'transient-error', 'ResponseError': 'response-error'}.get(type(exc).__name__, 'collection-error')
+        status(kind, **({'httpStatus': int(match.group(1))} if match else {}))
+        print(f'エラー: {exc}', file=sys.stderr)
+    except (OSError, ValueError):
+        status('output-error')
+        print('エラー: ファイル出力または JSON 変換に失敗しました。', file=sys.stderr)
+    except Exception:
+        status('unexpected-error')
+        print('エラー: 予期しない処理エラーが発生しました。設定と依存関係を確認してください。', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
-import {AndroidSearchClient,androidCredentials,QUERY_ID} from '../src/android-search.mjs';
+import {searchX} from '../src/x-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {Publisher} from '../src/publish.mjs';
@@ -12,7 +12,10 @@ import {selectRun,isolateTest,publicationDateAllowed} from '../src/run-mode.mjs'
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
-console.log(`Run mode: ${mode}; target date (${c.timezone}): ${day}${replay?' (no scheduled wait)':''}`);
+const localTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:c.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'}).format(ms);
+console.log('[run] Mode: '+mode+' | Date: '+day+' | Zone: '+c.timezone);
+console.log('[run] Window: '+localTime(target)+' through '+localTime(cutoff));
+console.log('[run] Search: '+(replay?'immediate replay':localTime(scheduled))+' | Publication requested: '+(c.publish?'yes':'no'));
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
@@ -22,16 +25,15 @@ async function finishObservation(){
  if(!observation)return;
  const result=await observation;observation=null;
  publication.observation=result;
- console.log('Observation notification: '+result.state+(result.reason?' ('+result.reason+')':''));
+ console.log('[observation] '+result.state+(result.reason?' ('+result.reason+')':''));
 }
 try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
-  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android'};
+  const metadata={operation:'SearchTimeline',source:'x-search'};
   report.metadata=metadata;
   await saveReport(c,report);
-  const client=new AndroidSearchClient(androidCredentials());
   if(c.publish){
     try{
       publisher=new Publisher(c);
@@ -43,19 +45,41 @@ try {
   if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
-  if(!replay&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
-  if(!replay)await waitUntil(scheduled);
-  const searchStarted=Date.now();
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
-  report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
+  const prepareAt=scheduled-c.prepareBeforeSeconds*1000;
+  if(!replay&&Date.now()<prepareAt){
+    console.log('[wait] Browser preparation: '+localTime(prepareAt));
+    await waitUntil(prepareAt);
+  }
+  let searchStarted=null;
+  const preparationStarted=Date.now();
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
-  const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});
+  console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
+  const headedTest=mode==='test'&&process.env.GITHUB_ACTIONS==='true';
+  const screenshotDir=headedTest?process.env.X_SEARCH_SCREENSHOT_DIR:null;
+  console.log('[search] Browser mode: '+(headedTest?'headed':'headless')+' | Screenshots: '+(screenshotDir?'enabled':'disabled'));
+  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
+    console.log('[search] '+message);
+    if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));
+    if(status.code==='page-open'){
+      const started=status.startedAtMs??Date.now();
+      if(searchStarted===null)searchStarted=started;
+      console.log('[search] Search navigation: '+localTime(started)+(replay?'':' | Schedule offset: '+(started-scheduled)+' ms'));
+      report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});await saveReport(c,report);
+    }
+  },onPage:async p=>{
+    report=makeReport(p.pages===0?{...p,reason:searchStarted===null?'preparing-browser':'search-not-finished'}:p);await saveReport(c,report);
+    if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
+  }});
   report=makeReport(result);
   await saveReport(c,report);
-  if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
+  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((Date.now()-searchStarted)/1000).toFixed(1)+' s'));
+  console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
 if(report){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
+console.log('[run] '+(failed?'FAILED':'FINISHED'));
 if(failed)process.exitCode=1;

@@ -1,0 +1,79 @@
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+export function toRankingRows(tweets){
+ if(!Array.isArray(tweets))throw Error('Invalid x-search tweets');
+ return tweets.map(t=>{
+  if(!t||typeof t!=='object'||typeof t.retweeted!=='boolean')throw Error('Invalid x-search tweet');
+  return {id:t.id_str,userId:t.user_id_str,username:t.user?.screen_name??null,text:t.full_text,retweet:t.retweeted,displayName:t.user?.name??null,avatar:t.user?.avatar_image_url??null};
+ });
+}
+export function decodeSearchEvent(event){
+ if(!event||!['progress','final'].includes(event.type)||!Number.isSafeInteger(event.pages)||event.pages<0||typeof event.exhausted!=='boolean')throw Error('Invalid x-search event');
+ const exhausted=event.type==='final'&&event.exhausted&&event.pages>0;
+ return {rows:toRankingRows(event.tweets),pages:event.pages,exhausted,reason:exhausted?null:event.type==='final'?'scroll-cap-or-unconfirmed-end':'in-progress'};
+}
+export function searchStatus(event){
+ const number=(n)=>Number.isSafeInteger(n)&&n>=0;
+ const labels={'session-validated':'Session validated','browser-start':'Launching Chromium','login-check':'Checking signed-in X home page','browser-ready':'Browser ready; signed-in page confirmed','screenshot-saved':'Diagnostic screenshot saved','screenshot-skipped':'Diagnostic screenshot skipped or unavailable','waiting-for-start':'Waiting for scheduled search','page-open':'Opening X Latest search','session-error':'Session invalid or login required','access-error':'Access denied or rate limited; no retry','challenge-error':'Cloudflare security challenge; collection stopped without retry','challenge-observing':'Observing challenge page for 15 seconds (diagnostics only)','transient-error':'Temporary failure; retry limit reached','response-error':'Unexpected search response','collection-error':'Browser or collection failure','output-error':'Output failure','unexpected-error':'Unexpected collector failure'};
+ const code=event.code;
+ if(code==='http-response'){
+  if(!['navigation','search-timeline'].includes(event.source)||!number(event.httpStatus)||event.httpStatus<100||event.httpStatus>599)throw Error('Invalid HTTP response status');
+  return {message:(event.source==='navigation'?'Page navigation':'SearchTimeline')+' HTTP '+event.httpStatus,code};
+ }
+ if(code==='attempt'||code==='scroll'){
+  if(!number(event.current)||!number(event.total)||event.current>event.total||(code==='scroll'&&!number(event.count)))throw Error('Invalid search status');
+  return {message:(code==='attempt'?'Attempt ':'Scroll ')+event.current+'/'+event.total+(code==='scroll'?' | Collected: '+event.count:''),code};
+ }
+ if(code==='retry'){
+  if(typeof event.seconds!=='number'||!Number.isFinite(event.seconds)||event.seconds<0)throw Error('Invalid retry status');
+  return {message:'Temporary failure; retrying in '+event.seconds+' s',code};
+ }
+ if(typeof code!=='string'||!Object.hasOwn(labels,code))throw Error('Invalid search status code');
+ const httpStatus=number(event.httpStatus)&&event.httpStatus>=400&&event.httpStatus<=599?event.httpStatus:null;
+ return {message:labels[code]+(httpStatus?' (HTTP '+httpStatus+')':''),code,...(httpStatus?{httpStatus}:{}),...(code==='page-open'&&number(event.startedAtMs)&&event.startedAtMs<=8640000000000000?{startedAtMs:event.startedAtMs}:{})};
+}
+export async function searchX(query,c,{onPage,onStatus=message=>console.log('[search] '+message),startAtMs=null,headless=true,screenshotDir=null,env=process.env,spawnProcess=spawn}={}){
+ const session=resolve(env.X_SEARCH_SESSION_PATH||'x_session.json');
+ const retryMax=c.retryMaxDelayMs/1000;
+ const retryBase=Math.min(retryMax,Math.max(0.001,c.retryBaseMs/1000));
+ const args=['-m','scripts.collect','--ranker','--query',query,'--session',session,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ if(headless)args.push('--headless');
+ if(screenshotDir)args.push('--screenshot-dir',resolve(screenshotDir));
+ if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');args.push('--start-at-ms',String(startAtMs));}
+ const child=spawnProcess(env.X_SEARCH_PYTHON||'python3',args,{cwd:fileURLToPath(new URL('../x_search/',import.meta.url)),stdio:['ignore','pipe','pipe'],env});
+ // Collector stderr is not copied into public logs; it may contain browser details.
+ child.stderr.resume();
+ const done=new Promise(resolve=>{
+  child.once('error',()=>resolve({error:true}));
+  child.once('close',(code,signal)=>resolve({code,signal}));
+ });
+ let last={rows:[],pages:0,exhausted:false,reason:'search-not-finished'},final=null,failure=null;
+ try{
+  for await(const line of createInterface({input:child.stdout,crlfDelay:Infinity})){
+   if(!line.trim())continue;
+   if(final)throw Error('Unexpected event after final x-search result');
+   const event=JSON.parse(line);
+   if(event?.type==='status'){
+    const status=searchStatus(event);
+    await onStatus(status.message,status);
+    if(status.code.endsWith('-error'))failure={kind:status.code,...(status.httpStatus?{httpStatus:status.httpStatus}:{})};
+    continue;
+   }
+   const result=decodeSearchEvent(event);
+   if(event.type==='final')final=result;
+   else {last=result;if(onPage)await onPage(result);}
+  }
+ }catch(e){
+  child.kill();
+  await done;
+  throw Error('Invalid or interrupted x-search output',{cause:e});
+ }
+ const status=await done;
+ if(status.error||status.code!==0||!final){
+  return {...last,exhausted:false,reason:'x-search-failed',diagnostic:{kind:status.error?'spawn-failed':status.signal?'interrupted':!final&&status.code===0?'missing-final':'collector-exit',...failure,exitCode:status.code??null}};
+ }
+ return final;
+}
