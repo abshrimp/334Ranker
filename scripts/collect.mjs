@@ -12,9 +12,9 @@ import {selectRun,isolateTest,publicationDateAllowed} from '../src/run-mode.mjs'
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
-const localTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:c.timezone,dateStyle:'short',timeStyle:'long'}).format(ms);
+const localTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:c.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'}).format(ms);
 console.log('[run] Mode: '+mode+' | Date: '+day+' | Zone: '+c.timezone);
-console.log('[run] Window: '+localTime(target)+' through '+new Date(cutoff).toISOString()+' (UTC cutoff)');
+console.log('[run] Window: '+localTime(target)+' through '+localTime(cutoff));
 console.log('[run] Search: '+(replay?'immediate replay':localTime(scheduled))+' | Publication requested: '+(c.publish?'yes':'no'));
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
