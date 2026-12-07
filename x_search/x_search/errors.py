@@ -16,3 +16,7 @@ class AccessError(CollectionError):
 
 class ResponseError(CollectionError):
     pass
+
+
+class ChallengeError(AccessError):
+    """Security challenge; collection must stop without retries."""

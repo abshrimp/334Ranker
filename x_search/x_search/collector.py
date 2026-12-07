@@ -7,7 +7,7 @@ from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 from .config import CollectorConfig
-from .errors import AccessError, CollectionError, ResponseError, SessionError, TransientError
+from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
 from .storage import load_session
 
@@ -23,6 +23,20 @@ def check_status(status):
         raise TransientError(f'HTTP {status}: 一時的な通信エラー。')
     if status >= 400:
         raise ResponseError(f'HTTP {status}: 予期しない応答。')
+
+
+def is_challenge(response):
+    return response is not None and response.headers.get('cf-mitigated', '').lower() == 'challenge'
+
+
+async def observe_challenge(capture, on_status=None, *, sleep=None):
+    """Passive test diagnostics only: no clicks, reloads, or search retries."""
+    sleep = sleep or asyncio.sleep
+    if on_status is not None:
+        on_status('challenge-observing')
+    for elapsed in (5, 10, 15):
+        await sleep(5)
+        await capture(f'challenge-{elapsed:02d}s')
 
 
 def is_login_url(url):
@@ -54,6 +68,8 @@ async def prepare_session(page, config, on_status=None):
         on_status('login-check')
     response = await page.goto('https://x.com/home', wait_until='domcontentloaded', timeout=config.timeout_ms)
     if response:
+        if is_challenge(response):
+            raise ChallengeError(f'HTTP {response.status}: Cloudflare のセキュリティ検証を検出しました。')
         check_status(response.status)
     if is_login_url(page.url):
         raise SessionError('ログインまたはアカウント確認画面に移動しました。')
@@ -165,6 +181,8 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             if on_status is not None:
                 on_status('http-response', source='search-timeline', httpStatus=resp.status)
             try:
+                if is_challenge(resp):
+                    raise ChallengeError(f'HTTP {resp.status}: Cloudflare のセキュリティ検証を検出しました。')
                 check_status(resp.status)
             except CollectionError as exc:
                 failures.append(exc)
@@ -198,6 +216,8 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         if response and on_status is not None:
             on_status('http-response', source='navigation', httpStatus=response.status)
         await capture('01-navigation')
+        if is_challenge(response):
+            raise ChallengeError(f'HTTP {response.status}: Cloudflare のセキュリティ検証を検出しました。')
         check_failures()
         if response:
             check_status(response.status)
@@ -224,6 +244,20 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             raise TransientError('SearchTimeline の正常な応答を受信できませんでした。')
         await capture('04-finished')
         return list(collected.values())
+    except ChallengeError:
+        # Stop accepting and parsing search data even if the browser navigates.
+        if listening:
+            page.remove_listener('response', on_response)
+            listening = False
+        tasks = tuple(pending)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if config.screenshot_dir and page is not None:
+            await capture('challenge-00s')
+            await observe_challenge(capture, on_status)
+        raise
     except CollectionError:
         await capture('05-error')
         raise

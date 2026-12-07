@@ -20,7 +20,7 @@ def test_wait_until_absolute_timestamp():
 def page_mock(url='https://x.com/home'):
     page = Mock()
     page.url = url
-    page.goto = AsyncMock(return_value=Mock(status=200))
+    page.goto = AsyncMock(return_value=Mock(status=200, headers={}))
     page.get_by_test_id.return_value.wait_for = AsyncMock()
     return page
 
