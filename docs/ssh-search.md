@@ -24,6 +24,23 @@ VM の ~/.ssh/authorized_keys に、生成した公開鍵を次の形式で追�
 
 VM のコマンドは固定し、クライアントからパスや任意コマンドを指定できないようにしています。既定は headless です。既存の VM が仮想ディスプレイを必要とする場合は、管理者が固定コマンドを xvfb-run -a で起動し、末尾に --headed を追加できます。VM の時計を NTP で同期してください。VM 側のコードは Actions 側と互換なコミットに更新してください。専用鍵には一般のログイン鍵を使わないでください。SSH ポートへの接続には VM のネットワーク設定が必要です。
 
+## Optional: direct Google Chrome (CDP, without Playwright at runtime)
+
+Use a dedicated existing Chrome profile that you signed into manually and are authorized to use. Do not use this backend to bypass account restrictions. On login failure, API error, challenge, or access denial it stops without retry or fallback. Close all Chrome windows using that profile before collecting.
+
+On the VM:
+
+    cd ~/334Ranker/x_search
+    .venv/bin/python -m pip install 'websocket-client>=1.8,<2'
+    # Optional local smoke test (Xvfb installed, profile already signed in):
+    xvfb-run -a .venv/bin/python -m scripts.collect --chrome-profile "$HOME/.334ranker-chrome" --query '"334"' --max-scroll 0 --ranker
+
+For SSH, replace only the fixed command of the existing dedicated key in authorized_keys (adjust paths to your VM):
+
+    restrict,command="/usr/bin/xvfb-run -a /home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --chrome-profile /home/ubuntu/.334ranker-chrome --headed" ssh-ed25519 AAAA... 334ranker-actions
+
+No change to GitHub secrets or workflow variables is required. Chrome runs headed on Xvfb with a random loopback-only CDP port; do not expose the port. No session JSON is needed in this mode. The profile must not be in use by another browser. No screenshots, no automatic retries, and no Playwright/Patchright runtime calls in CDP mode. The existing local/SSH session-file backend remains available. Use the same profile only for the authorized account, and do not attempt collection while the account is restricted.
+
 ## GitHub Actions
 
 Repository Settings > Secrets and variables > Actions:

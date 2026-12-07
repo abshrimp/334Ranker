@@ -1,5 +1,7 @@
 from .config import CollectorConfig
-from .collector import collect
+async def collect(*args, **kwargs):
+    from .collector import collect as implementation
+    return await implementation(*args, **kwargs)
 from .parser import parse_search_timeline, extract_tweets
 
 from .errors import CollectionError, SessionError, AccessError, TransientError, ResponseError

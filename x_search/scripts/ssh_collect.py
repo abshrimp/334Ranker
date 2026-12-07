@@ -52,13 +52,19 @@ def collector_args(command, now_ms):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--session', required=True)
+    credentials = parser.add_mutually_exclusive_group(required=True)
+    credentials.add_argument('--session')
+    credentials.add_argument('--chrome-profile', help='Dedicated Chrome user data directory (direct CDP)')
+    parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headed', action='store_true', help='Use the VM display (or xvfb-run)')
     args = parser.parse_args()
     try:
         forwarded = collector_args(os.environ.get('SSH_ORIGINAL_COMMAND', ''), int(time.time()*1000))
-        session = Path(args.session).expanduser().resolve(strict=True)
-        if not session.is_file():
+        session = Path(args.chrome_profile or args.session).expanduser().resolve(strict=True)
+        if args.chrome_profile:
+            if not session.is_dir() or not args.headed:
+                raise ValueError('CDP requires an existing profile and --headed')
+        elif not session.is_file():
             raise ValueError('invalid session')
     except (ValueError, OSError, OverflowError):
         print('Rejected collector request or invalid VM session', file=sys.stderr)
@@ -71,7 +77,8 @@ def main():
         except BlockingIOError:
             print('Collector already running', file=sys.stderr)
             return 3
-        cmd = [sys.executable, '-m', 'scripts.collect', '--ranker', '--session', str(session), *forwarded]
+        auth = ['--chrome-profile', str(session), '--chrome-binary', args.chrome_binary] if args.chrome_profile else ['--session', str(session)]
+        cmd = [sys.executable, '-m', 'scripts.collect', '--ranker', *auth, *forwarded]
         if not args.headed:
             cmd.append('--headless')
         child = subprocess.Popen(cmd, cwd=root, stdin=subprocess.DEVNULL, start_new_session=True)
