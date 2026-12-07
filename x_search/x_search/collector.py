@@ -1,6 +1,9 @@
 import asyncio
 import logging
+import json
 import random
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -91,6 +94,25 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('待機中にログイン状態が失効しました。')
 
 
+async def apply_storage_state(context, state):
+    """launch_persistent_context has no storage_state option; restore it manually."""
+    cookies = state.get('cookies') or []
+    if cookies:
+        await context.add_cookies(cookies)
+    origins = {}
+    for origin in state.get('origins') or []:
+        if isinstance(origin, dict) and isinstance(origin.get('origin'), str):
+            items = {i['name']: i['value'] for i in origin.get('localStorage') or []
+                     if isinstance(i, dict) and isinstance(i.get('name'), str) and isinstance(i.get('value'), str)}
+            if items:
+                origins[origin['origin']] = items
+    if origins:
+        await context.add_init_script(
+            '(() => { const s = ' + json.dumps(origins) + '[location.origin];'
+            ' if (!s) return; try { for (const [k, v] of Object.entries(s))'
+            ' if (localStorage.getItem(k) === null) localStorage.setItem(k, v); } catch (e) {} })();')
+
+
 async def capture_search_page(page, directory, name, on_status=None):
     if not directory or page is None:
         return
@@ -129,10 +151,10 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     received = 0
     exhausted = False
     response_lock = asyncio.Lock()
-    browser = None
     context = None
     page = None
     listening = False
+    profile_dir = None
     capture_prefix = f'{time.time_ns()}-{uuid4().hex[:8]}' if config.screenshot_dir else None
 
     async def capture(stage):
@@ -201,17 +223,18 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     try:
         if on_status is not None:
             on_status('browser-start')
+        # Fresh profile per attempt: the session comes only from storage_state.
+        profile_dir = tempfile.mkdtemp(prefix='x-search-profile-')
         context = await p.chromium.launch_persistent_context(
-            user_data_dir=str(config.user_data_dir) if getattr(config, "user_data_dir", None) else ".patchright_profile",
-            channel="chrome",
+            user_data_dir=profile_dir,
+            channel='chrome',
             headless=False,
             no_viewport=True,
-            storage_state=state,
             timeout=config.timeout_ms,
             **config.extra_context_args,
         )
-        browser = None
-        page = await context.new_page()
+        await apply_storage_state(context, state)
+        page = context.pages[0] if context.pages else await context.new_page()
         page.set_default_timeout(config.timeout_ms)
         if config.start_at_ms is not None:
             await prepare_session(page, config, on_status)
@@ -293,6 +316,8 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
                     await asyncio.wait_for(resource.close(), config.timeout_ms / 1000)
                 except (PatchrightError, asyncio.TimeoutError):
                     log.warning('ブラウザリソースの終了処理に失敗しました。')
+        if profile_dir is not None:
+            shutil.rmtree(profile_dir, ignore_errors=True)
 
 
 async def collect(config: CollectorConfig, on_progress=None, on_status=None) -> list[dict]:
