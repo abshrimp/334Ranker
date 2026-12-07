@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {jstDay} from './src/collector.mjs';
+import {localDay} from './src/timezone.mjs';
 import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-search.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
@@ -11,14 +11,14 @@ import {selectRun,isolateTest,publicationText,publicationDateAllowed} from './sr
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
-console.log(`Run mode: ${mode}; target JST date: ${day}${replay?' (no scheduled wait)':''}`);
+console.log(`Run mode: ${mode}; target date (${c.timezone}): ${day}${replay?' (no scheduled wait)':''}`);
 const collectOnly=args.includes('--collect-only');
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
 let report,publisher,failed=false;
 try {
-  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},jstDay())?'not current JST day':null;
+  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication:{winner:'disabled',top:'disabled'},...(publishProblem?{publicationError:publishProblem}:{})};
   await saveReport(c,report);

@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {jstDay} from './src/collector.mjs';
+import {localDay,DEFAULT_TIMEZONE} from './src/timezone.mjs';
 import {atomicWrite} from './src/report.mjs';
 import {notifyError} from './src/error-notification.mjs';
 
-const env=process.env,mode=env.RUN_MODE==='test'?'test':'live',today=jstDay();
+const env=process.env,mode=env.RUN_MODE==='test'?'test':'live',today=localDay(Date.now(),env.TARGET_TIMEZONE||DEFAULT_TIMEZONE);
 const fallbackDay=env.TARGET_DAY||today;
 const runId=env.GITHUB_RUN_ID?`${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=env.GITHUB_RUN_ID?`github-${env.GITHUB_RUN_ID}`:`local-${runId}`;

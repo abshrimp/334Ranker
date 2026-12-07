@@ -1,6 +1,7 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {retry,retryAfterMs} from './retry.mjs';
-import {windowFor,graphqlRows} from './collector.mjs';
+import {graphqlRows} from './collector.mjs';
+import {localTimestamp,DEFAULT_TIMEZONE} from './timezone.mjs';
 
 export const QUERY_ID='_O2_dR-6TTDdUfEVOMBBZQ';
 export const FEATURES=Object.freeze({
@@ -117,8 +118,7 @@ export class AndroidSearchClient{
  }
  async search(day,maxPages=30,options={}){
   if(!Number.isInteger(maxPages)||maxPages<1||maxPages>50)throw Error('MAX_PAGES must be 1–50');
-  const {start,end}=windowFor(day);
-  const query=options.query??`"334" since_time:${start/1000} until_time:${end/1000} -filter:retweets`;
+  const query=options.query??(()=>{const start=localTimestamp(day,'03:34:00.000',DEFAULT_TIMEZONE);return `"334" since_time:${start/1000} until_time:${start/1000+60} -filter:retweets`;})();
   const rows=[],seen=new Set();let cursor=null;
   for(let i=0;i<maxPages;i++){
    let p;

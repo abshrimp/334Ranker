@@ -1,4 +1,4 @@
-import {jstDay} from './collector.mjs';
+import {localDay} from './timezone.mjs';
 import {render} from './render.mjs';
 import {Publisher} from './publish.mjs';
 import {deliver} from './delivery.mjs';
@@ -7,7 +7,7 @@ import {retry} from './retry.mjs';
 import {csvFor} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
-export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=jstDay(),wait}={}) {
+export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=localDay(Date.now(),c.timezone),wait}={}) {
   c=isolateTest({...c},report.mode);
   if(report.mode==='test'&&report.testPublishRequested!==true)c.publish=false;
   let png,failed=false; report.publication??={winner:'disabled',top:'disabled'};

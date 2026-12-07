@@ -1,11 +1,4 @@
 export const EPOCH = 1288834974657n;
-export function windowFor(day) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Invalid day');
-  const start = Date.parse(day+'T03:34:00+09:00');
-  if (!Number.isFinite(start) || new Date(start+9*3600000).toISOString().slice(0,10)!==day) throw Error('Invalid day');
-  return {start,end:start+60000};
-}
-export const jstDay = (now=Date.now()) => new Date(now+9*3600000).toISOString().slice(0,10);
 export function snowflake(id) {
   if (typeof id!=='string'||!/^\d{1,20}$/.test(id)) throw Error('Invalid snowflake');
   return Number((BigInt(id)>>22n)+EPOCH);

@@ -27,7 +27,7 @@
 
 ### 実行スケジュール
 
-時刻はすべて日本標準時（JST）です。
+以下は既定設定（日本標準時・`Asia/Tokyo`）での時刻です。
 
 | 時刻 | 処理 |
 | --- | --- |
@@ -98,17 +98,17 @@ Android 版の非公開 API は仕様変更やアクセス制限の影響を受�
 
 | 入力 | 動作 |
 | --- | --- |
-| `mode: test` | 集計済み時間帯の再検索（既定は当日 JST） |
+| `mode: test` | 集計済み時間帯の再検索（既定は対象タイムゾーンの当日） |
 | `mode: live` | 通常の手動集計（既定は当日） |
 | `mode: scheduled` | 当日の外部定期実行 |
-| `day` | 対象日を指定（空欄は当日 JST、scheduled は空欄） |
+| `day` | 対象日を指定（空欄は対象タイムゾーンの当日、scheduled は空欄） |
 | `test_publish` | テスト時の実投稿を許可（既定は false） |
 
 当日のテストは検索開始予定時刻（既定 03:35:01 JST）以降に実行できます。それより前は完了済みの過去日を明示してください。テスト結果は本番とは別のテーブル・R2 パスに保存されます。`test_publish=true` を指定すると実際に X へ投稿されます。
 
 ## 定期実行
 
-GitHub Actions の内蔵 cron は毎日 03:00 JST に起動します。外部スケジューラーを使う場合は、内蔵 cron を無効にできます。
+GitHub Actions の内蔵 cron は毎日 03:00 JST（18:00 UTC）に起動します。`TARGET_TIMEZONE` や `TARGET_TIME` を変更しても cron 自体は自動変更されません。起動時刻も変更する場合は内蔵 cron を無効にし、外部スケジューラーを対象タイムゾーンの基準時刻より前に設定してください。
 
 ```bash
 gh variable set BUILTIN_CRON_ENABLED --body false
@@ -159,7 +159,8 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `BUFFER_ORGANIZATION_ID` | 未設定 | Buffer 組織 ID |
 | `BUFFER_CHANNEL_ID` | 未設定 | 投稿先 X チャンネル ID |
 | `ALLOW_MANUAL_PUBLISH` | `false` | 手動 live 実行での投稿許可 |
-| `TARGET_TIME` | `03:34:00.000` | 基準時刻（JST） |
+| `TARGET_TIME` | `03:34:00.000` | 対象タイムゾーンでの基準時刻 |
+| `TARGET_TIMEZONE` | `Asia/Tokyo` | IANA タイムゾーン（例：`UTC`、`America/New_York`） |
 | `SEARCH_START_OFFSET_MS` | `-10` | 検索開始側の余裕 |
 | `SEARCH_END_OFFSET_MS` | `59999` | 集計終了オフセット |
 | `SEARCH_WAIT_MS` | `61000` | 検索開始オフセット |
@@ -171,11 +172,11 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `PAGE_COUNT` | `30` | 1ページの要求件数 |
 | `MAX_PAGES` | `30` | 最大検索ページ数 |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |
-| `ERROR_TEXT` | 本日の334集計結果を正常に投稿できませんでした。 | 画像投稿未完了時の通知文（`{date}` は対象 JST 日付） |
+| `ERROR_TEXT` | 本日の334集計結果を正常に投稿できませんでした。 | 画像投稿未完了時の通知文（`{date}` は対象タイムゾーンの日付） |
 | `IMAGE_SCALE` | `3` | PNG の解像度倍率 |
 | `ARTIFACT_RETENTION_DAYS` | `30` | 成果物の保持日数 |
 
-その他の設定は [collect.yml](.github/workflows/collect.yml) と [settings.mjs](src/settings.mjs) を参照してください。`SEARCH_WAIT_MS` は `SEARCH_END_OFFSET_MS` より大きく設定します。
+その他の設定は [collect.yml](.github/workflows/collect.yml) と [settings.mjs](src/settings.mjs) を参照してください。`SEARCH_WAIT_MS` は `SEARCH_END_OFFSET_MS` より大きく設定します。タイムゾーンは対象日、集計時刻、投稿日付の判定に適用します。夏時間で基準時刻が存在しない、または二重に存在する日はエラーになります。保存済みの日付キーは変更されないため、運用途中でタイムゾーンを変更する場合は過去の予約・結果との日付衝突に注意してください。
 
 内蔵 cron と外部 scheduled 実行では `PUBLISH_ENABLED=true` で投稿します。手動 live 実行には `ALLOW_MANUAL_PUBLISH=true` も必要です。
 
