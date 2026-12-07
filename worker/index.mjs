@@ -4,7 +4,7 @@ const json=(status,data={})=>Response.json(data,{status,headers:{'Cache-Control'
 const okId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const numericId=v=>typeof v==='string'&&/^\d{1,30}$/.test(v);
 const okDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-const kindOk=v=>v==='winner'||v==='top';
+const kindOk=v=>v==='winner'||v==='top'||v==='error';
 class BadRequest extends Error {constructor(status,message){super(message);this.status=status;}}
 function auth(request,env){const a=Buffer.from(request.headers.get('authorization')||''),b=Buffer.from('Bearer '+env.RESULT_SERVER_TOKEN);return a.length===b.length&&timingSafeEqual(a,b);}
 async function body(request,limit){
@@ -57,6 +57,16 @@ export default {async fetch(request,env){
   const limit=Number(env.MAX_BODY_BYTES||20000000);if(!Number.isSafeInteger(limit)||limit<1||limit>20000000)return json(503,{error:'invalid_body_limit'});
   if(type==='claims'&&p.length===3&&kindOk(kind)&&request.method==='POST'){
    const j=await body(request,Math.min(limit,4096));if(!okId(j?.runId)||(test&&!okId(j.claimScope)))return json(400,{error:'invalid_claim'});
+   if(kind==='error'){
+    const scope=test?'test:'+j.claimScope:'live';
+    // A previous confirmed live image suppresses even a later failed rerun.
+    const statement=test
+     ? 'INSERT INTO error_claims VALUES (?,?,?,?) ON CONFLICT DO NOTHING'
+     : "INSERT INTO error_claims SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM posts WHERE day=? AND kind='top' AND state='posted') ON CONFLICT DO NOTHING";
+    const values=[day,scope,j.runId,new Date().toISOString(),...(!test?[day]:[])];
+    const result=await env.DB.prepare(statement).bind(...values).run();
+    return json(result.meta.changes===1?201:409);
+   }
    const values=[day,...(test?[j.claimScope]:[]),kind,j.runId,new Date().toISOString()];
    const result=await env.DB.prepare(`INSERT INTO ${prefix}claims VALUES (${values.map(()=>'?').join(',')}) ON CONFLICT DO NOTHING`).bind(...values).run();
    return json(result.meta.changes===1?201:409);
