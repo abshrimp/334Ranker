@@ -43,7 +43,7 @@ python -m scripts.save_login --output x_session.json
    ```
 
 2. 起動した Chrome で自分の X アカウントにログインします。
-3. 別のターミナルで、リポジトリのルートから以下を実行します。
+3. 別のターミナルで、`x_search/` から以下を実行します。
 
    ```bash
    python -m scripts.extract_cookies --output x_session.json
@@ -109,6 +109,7 @@ python -m scripts.collect \
 | `--response-timeout` | 検索レスポンスの JSON 読み込みタイムアウト（ms） | `15000` |
 | `--initial-wait` | 初回ページ読み込み後の待機（ms） | `5000` |
 | `--verbose` | スクロール進捗などのデバッグログを stderr に表示 | 未指定時は無効 |
+| `--ranker` | 334Ranker 連携用の NDJSON を標準出力に出力 | 未指定時は無効 |
 
 ```bash
 python -m scripts.collect --help
@@ -155,9 +156,9 @@ Python API では `max_retries`, `retry_base_sec`, `retry_max_sec`, `response_ti
 
 ## 出力形式
 
-CLI は UTF-8 の JSON 配列を出力します。各要素には以下の項目が含まれます。
+通常の CLI は UTF-8 の JSON 配列を出力します。各要素には以下の項目が含まれます。
 
-- 投稿情報: `id_str`, `full_text`, `conversation_id_str`, `display_text_range`, `is_quote_status`, `user_id_str`
+- 投稿情報: `id_str`, `full_text`, `conversation_id_str`, `display_text_range`, `is_quote_status`, `user_id_str`, `retweeted`（リポスト判定）
 - 反応数: `favorite_count`, `retweet_count`, `reply_count`, `quote_count`, `bookmark_count`, `views_count`
 - メンション: `user_mentions`（`screen_name`, `name`, `id_str`, `indices`）
 - 投稿者情報: `user`（`name`, `screen_name`, `avatar_image_url`, `protected`, `profile_bio_description`, `followers`, `following`, `media_tweets`, `tweets`）
@@ -200,6 +201,12 @@ CLI は UTF-8 の JSON 配列を出力します。各要素には以下の項目
 ]
 ```
 
+## 334Ranker との連携
+
+本体からは `src/x-search.mjs` が CLI を `--ranker` 付きで起動します。このモードでは標準出力に `type`（`progress` / `final`）、`tweets`、`pages`、`exhausted` を持つ JSON オブジェクトを1行ずつ出力します。`pages` は処理した検索応答数です。途中経過は未完了扱いとし、最後のイベントとプロセスの正常終了の両方を確認してから結果を確定します。
+
+通常の CLI / Python API は検索終了が確認できなくても取得済みの投稿を返すことがあります。334Ranker では検索終了を確認できない場合、ランキングの公開投稿を抑止します。設定・運用方法は [本体の README](../README.md) を参照してください。
+
 ## ディレクトリ構成
 
 ```text
@@ -221,6 +228,7 @@ x_search/
 │   └── extract_cookies.py
 └── tests/
     ├── test_parser.py
+    ├── test_pagination.py
     └── test_robustness.py
 ```
 
@@ -233,6 +241,7 @@ x_search/
 - `scripts/save_login.py`: 手動ログイン後の storage state 保存
 - `scripts/extract_cookies.py`: CDP 経由で専用 Chrome の X Cookie を storage state 形式で保存
 - `tests/test_parser.py`: パーサーの基本動作のテスト
+- `tests/test_pagination.py`: 検索終了判定・リポスト判定のテスト
 - `tests/test_robustness.py`: エラー判定、リトライ、セッション検証、JSON 保存のテスト
 
 ## テスト

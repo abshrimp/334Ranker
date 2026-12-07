@@ -19,6 +19,7 @@
 
 334Ranker は、X（Twitter）に投稿された「334」を自動集計し、既定では 03:34:00（JST）からの経過時間で順位を決定するシステムです。GitHub Actions で収集・集計・ランキング画像の生成を行い、結果の保存と X への投稿を自動化します。
 
+- Python / Playwright の [`x_search`](x_search/README.md) による最新順検索
 - Snowflake ID によるミリ秒単位の時刻判定
 - 上位30位と、該当者がいる場合は0.334秒・334位を掲載したランキング画像（同順位を含む）
 - 観測開始通知、優勝者とランキング画像の自動投稿
@@ -78,7 +79,22 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。同率1位が複数いる場合は全員を個別の引用投稿の対象とします。Buffer の Twitter `retweet` メタデータに元投稿 ID と `WINNER_TEXT` を指定し、優勝者ごとの予約（`winner_claims`）で重複を防止します。引用投稿は同じチャンネルで順次送信しますが、画像生成は並行で行います。最終画像投稿と結果サーバーへの保存は引用処理終了後に行い、全員の投稿状態を結果 JSON に記録します。旧方式の日付単位の優勝者予約が残っている日は重複防止のため新規引用を抑止します。PNG（5 MiB 以下）は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。アップロード応答が `ready` でなければ投稿しません。完了を確認できない場合は `review_required` と取得できた Buffer 投稿 ID を保存し、同じ投稿の作成を自動再試行しません。引用の入力形式は [TwitterPostMetadataInput](https://developers.buffer.com/types/TwitterPostMetadataInput.html) / [RetweetMetadataInput](https://developers.buffer.com/types/RetweetMetadataInput.html) に準拠しています。実際の投稿可否はアカウント状態や [API・投稿上限](https://developers.buffer.com/guides/api-limits.html) に依存します。
 
-検索は Python / Playwright の [`x_search`](x_search/README.md) を使用し、X の検索ページの最新順タブから取得します。自分のアカウントでログイン済みの storage state を作成し、`gh secret set X_SEARCH_SESSION_JSON < x_session.json` で設定してください。セッションが失効した場合は再作成します。認証情報はコミット・公開しないでください。検索の終了が確認できない場合はランキングの公開投稿を行いません。
+#### 検索用セッションの設定
+
+検索は Python / Playwright の [`x_search`](x_search/README.md) を使用します。リポジトリのルート（`334Ranker/`）で次のコマンドを実行し、自分の X アカウントに手動でログインしてください。Python 3.10 以上と GitHub CLI（`gh`）が必要です。
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ./x_search
+python -m playwright install chromium
+(cd x_search && python -m scripts.save_login --output ../x_session.json)
+gh secret set X_SEARCH_SESSION_JSON < x_session.json
+```
+
+GitHub Actions では Python・Chromium を自動セットアップし、Secret から一時セッションファイルを作成します。セッションが失効した場合は再ログインして Secret を更新してください。認証情報はコミット・公開しないでください。
+
+旧 OAuth / 端末関連の検索用 Secrets と `PAGE_COUNT` / `MAX_PAGES` は不要です。スクロール回数と待機時間は `X_SEARCH_MAX_SCROLL` / `X_SEARCH_SCROLL_WAIT_MS` で設定します。
 
 ### 3. 動作確認
 
@@ -176,7 +192,7 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 
 | Variable | 既定値 | 用途 |
 | --- | --- | --- |
-| `HTTP_TIMEOUT_MS` | `20000` | 検索・Buffer・結果受信の HTTP タイムアウト（エラー通知は固定20秒） |
+| `HTTP_TIMEOUT_MS` | `20000` | 検索のブラウザ操作・応答読み込み、Buffer・結果受信の HTTP タイムアウト（ms、エラー通知は固定20秒） |
 | `AVATAR_TIMEOUT_MS` | `5000` | アバター取得のタイムアウト（ms） |
 | `RENDER_TIMEOUT_MS` | `120000` | Swift 描画のタイムアウト（ms） |
 | `READ_ATTEMPTS` | `3` | 検索の最大試行回数 |
@@ -218,7 +234,7 @@ npx --yes wrangler@4 deploy
 
 ## 運用と復旧
 
-検索が途中で終了した場合は部分結果を保存し、ランキングの公開投稿を行いません。画像投稿が確認できなかった場合（検索・画像生成・投稿の失敗、結果なし等）は、Actions の復旧ステップ後に Buffer でテキストのみのエラー通知を試みます。通知文は Variables の `ERROR_TEXT` で変更できます。通知は D1 の `error_claims` による日付単位（テストは実行単位）の予約で重複を防止し、レポートで画像投稿が `posted` または `already-claimed` の場合、または D1 に当日の本番画像投稿成功が記録されている場合は抑止します。単なる予約済みや送信結果不明の状態すべてを抑止するわけではありません。通常の投稿許可設定に従い、明示的な復旧実行やキャンセル時には通知しません。通知結果は `error-notification.json` として成果物に保存します。Buffer や受信サーバー自体が利用不能な場合は通知できないことがあります。検索・メディアアップロード・結果転送の一時的な通信障害には再試行を行い、認証拒否やレート制限は再試行しません。優勝者投稿で HTTP 401/403/429 が返った場合は後続の優勝者引用と画像投稿を抑止します。エラー通知は独立した処理です。公開投稿は D1 の予約によって重複を防止します。
+検索は X の最新順タブを開いて行い、取得済みの投稿を逐次レポートに保存します。最大スクロール回数に達しても検索終了が確認できない場合や、取得エラーで途中終了した場合は部分結果を保存し、ランキングの公開投稿を行いません。画像投稿が確認できなかった場合（検索・画像生成・投稿の失敗、結果なし等）は、Actions の復旧ステップ後に Buffer でテキストのみのエラー通知を試みます。通知文は Variables の `ERROR_TEXT` で変更できます。通知は D1 の `error_claims` による日付単位（テストは実行単位）の予約で重複を防止し、レポートで画像投稿が `posted` または `already-claimed` の場合、または D1 に当日の本番画像投稿成功が記録されている場合は抑止します。単なる予約済みや送信結果不明の状態すべてを抑止するわけではありません。通常の投稿許可設定に従い、明示的な復旧実行やキャンセル時には通知しません。通知結果は `error-notification.json` として成果物に保存します。Buffer や受信サーバー自体が利用不能な場合は通知できないことがあります。検索・メディアアップロード・結果転送の一時的な通信障害には再試行を行い、認証拒否やレート制限は再試行しません。優勝者投稿で HTTP 401/403/429 が返った場合は後続の優勝者引用と画像投稿を抑止します。エラー通知は独立した処理です。公開投稿は D1 の予約によって重複を防止します。
 
 画像生成・結果転送の復旧には、Actions の手動実行で `recovery_run_id` と `recovery_run_attempt` を指定します。バックアップ成果物を使用する場合は `recovery_backup` を有効にします。明示的な復旧実行では公開投稿を行いません。自動復旧では、当日の完全な集計結果があり投稿許可・予約条件を満たす場合のみ未実施の画像投稿を試みることがあります。既に最終処理を完了したレポートの自動復旧や優勝者引用の自動再実行は行いません。
 
@@ -243,6 +259,8 @@ macOS 以外ではネイティブ PNG 生成テストをスキップします。
 ```bash
 cp .env.example .env
 ```
+
+検索用セッションは前述の手順で作成します。ローカル実行では `X_SEARCH_SESSION_PATH`（既定 `x_session.json`、実行時のカレントディレクトリ基準）を指定できます。別の Python 環境を使う場合は `X_SEARCH_PYTHON`（既定 `python3`）に実行ファイルを指定してください。
 
 ```bash
 # 過去日の集計テスト（認証情報は環境変数で設定）
