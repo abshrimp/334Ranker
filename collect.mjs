@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {localDay} from './src/timezone.mjs';
+import {notifyObservation} from './src/observation.mjs';
 import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-search.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
@@ -16,14 +17,20 @@ const collectOnly=args.includes('--collect-only');
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
-let report,publisher,failed=false;
+let report,publisher,observation,failed=false;
+const publication={winner:'disabled',top:'disabled'};
+async function finishObservation(){
+ if(!observation)return;
+ const result=await observation;observation=null;
+ publication.observation=result;
+ console.log('Observation notification: '+result.state+(result.reason?' ('+result.reason+')':''));
+}
 try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
-  report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication:{winner:'disabled',top:'disabled'},...(publishProblem?{publicationError:publishProblem}:{})};
+  report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
   await saveReport(c,report);
   const historical=replay;
-  if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
   const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android'};
   report.metadata=metadata;
   await saveReport(c,report);
@@ -36,10 +43,13 @@ try {
       console.warn('Publication disabled: '+publishProblem);
     }
   }
+  if(!historical&&c.publish&&mode==='live'&&c.observationBeforeMinutes>0){
+    observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
+  }
+  if(!historical)await waitUntil(scheduled-c.prepareBeforeMs);
   if(!historical&&Date.now()>scheduled)console.warn(`Search preparation finished ${Date.now()-scheduled} ms after planned time`);
   if(!historical)await waitUntil(scheduled);
   const searchStarted=Date.now();
-  const publication={winner:'disabled',top:'disabled'};
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
@@ -47,11 +57,14 @@ try {
   report=makeReport(result);
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  await finishObservation();
+  await saveReport(c,report);
   if(publisher&&result.exhausted&&report.ranking.length){
     const winner=report.ranking[0];
     if(!await publishOnce(c,report,'winner',()=>publisher.post(publicationText(c,`${c.winnerText}\n${winnerPostUrl(winner)}`))))failed=true;
   }
   console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
+if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
 if(report&&!collectOnly){try{if((await finalize(report,c,{publisher})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
 if(failed)process.exitCode=1;

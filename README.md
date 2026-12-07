@@ -21,7 +21,7 @@
 
 - Snowflake ID によるミリ秒単位の時刻判定
 - 上位30位、0.334秒、334位を掲載したランキング画像
-- 優勝者とランキング画像の自動投稿
+- 観測開始通知、優勝者とランキング画像の自動投稿
 - Cloudflare D1 / R2 による結果保存
 - 外部スケジューラー、テスト実行、障害時の復旧に対応
 
@@ -32,6 +32,7 @@
 | 時刻 | 処理 |
 | --- | --- |
 | 03:00 | GitHub Actions の起動予定 |
+| 03:33 | 観測開始通知（既定） |
 | 03:33:01 | 検索クライアントの準備予定 |
 | 03:34:00.000–03:34:59.999 | 集計対象 |
 | 03:35:01 | 検索開始予定 |
@@ -172,13 +173,15 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `PAGE_COUNT` | `30` | 1ページの要求件数 |
 | `MAX_PAGES` | `30` | 最大検索ページ数 |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |
+| `OBSERVATION_BEFORE_MINUTES` | `1` | 観測開始通知を基準時刻の何分前に送信するか（`0` で無効） |
+| `OBSERVATION_TEXT` | `334観測中 ({date})` | 観測開始通知文（`{date}` は YYYY/MM/DD 形式の対象日） |
 | `ERROR_TEXT` | 本日の334集計結果を正常に投稿できませんでした。 | 画像投稿未完了時の通知文（`{date}` は対象タイムゾーンの日付） |
 | `IMAGE_SCALE` | `3` | PNG の解像度倍率 |
 | `ARTIFACT_RETENTION_DAYS` | `30` | 成果物の保持日数 |
 
 その他の設定は [collect.yml](.github/workflows/collect.yml) と [settings.mjs](src/settings.mjs) を参照してください。`SEARCH_WAIT_MS` は `SEARCH_END_OFFSET_MS` より大きく設定します。タイムゾーンは対象日、集計時刻、投稿日付の判定に適用します。夏時間で基準時刻が存在しない、または二重に存在する日はエラーになります。保存済みの日付キーは変更されないため、運用途中でタイムゾーンを変更する場合は過去の予約・結果との日付衝突に注意してください。
 
-内蔵 cron と外部 scheduled 実行では `PUBLISH_ENABLED=true` で投稿します。手動 live 実行には `ALLOW_MANUAL_PUBLISH=true` も必要です。
+内蔵 cron と外部 scheduled 実行では `PUBLISH_ENABLED=true` で投稿します。手動 live 実行には `ALLOW_MANUAL_PUBLISH=true` も必要です。観測開始通知もこの条件に従い、テスト・過去日の再集計・復旧では投稿しません。指定時刻にランナーが間に合わなかった場合は基準時刻前のみ即時送信し、基準時刻以降は省略します。スケジューラーは通知予定時刻より十分前に起動してください。Buffer の即時投稿のため X への反映時刻は保証されません。D1 の `observation_claims` で日付単位の重複を防止し、通知の失敗は検索やランキング投稿を妨げません。
 
 ## データ保存
 
