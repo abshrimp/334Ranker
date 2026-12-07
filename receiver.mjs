@@ -1,5 +1,6 @@
 // Run behind an HTTPS reverse proxy. No X secrets are needed on this server.
 import {DatabaseSync} from 'node:sqlite';
+import {accessSync,writeFileSync} from 'node:fs';
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import {timingSafeEqual,randomUUID} from 'node:crypto';
 const token=process.env.RESULT_SERVER_TOKEN;if(!token)throw Error('RESULT_SERVER_TOKEN required');const root=path.resolve(process.env.STORAGE_DIR||'stored-results');const max=Number(process.env.MAX_BODY_BYTES||20000000);const port=Number(process.env.PORT||8787);const auth=Buffer.from(`Bearer ${token}`);await fs.mkdir(root,{recursive:true});
 // Test rows and reservations are separate from the existing live filesystem.
@@ -37,7 +38,7 @@ http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authori
   if(test){
    if(db.prepare("SELECT 1 FROM test_claims WHERE day=? AND claim_scope=? AND kind='winner'").get(day,j.claimScope))return reply(res,409);
   }else{
-   try{await fs.access(path.join(root,day,'claims','winner.json'));return reply(res,409);}catch(err){if(err.code!=='ENOENT')throw err;}
+   try{accessSync(path.join(root,day,'claims','winner.json'));return reply(res,409);}catch(err){if(err.code!=='ENOENT')throw err;}
   }
   const result=db.prepare('INSERT OR IGNORE INTO winner_claims VALUES (?,?,?,?,?)').run(day,scope,kind.slice(7),j.runId,new Date().toISOString());
   return reply(res,result.changes===1?201:409);
@@ -70,6 +71,6 @@ http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authori
   }
   return reply(res,404);
  }
-if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top','observation'].includes(kind)){const j=await body(req);if(!runOk(j.runId))return reply(res,400);const dir=path.join(root,day,'claims');await fs.mkdir(dir,{recursive:true});if(kind==='winner'&&db.prepare('SELECT 1 FROM winner_claims WHERE day=? AND scope=? LIMIT 1').get(day,'live'))return reply(res,409);try{await fs.writeFile(path.join(dir,kind+'.json'),JSON.stringify({runId:j.runId,time:new Date().toISOString()}),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')return reply(res,409);throw e;}return reply(res,201);}
+if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top','observation'].includes(kind)){const j=await body(req);if(!runOk(j.runId))return reply(res,400);const dir=path.join(root,day,'claims');await fs.mkdir(dir,{recursive:true});if(kind==='winner'&&db.prepare('SELECT 1 FROM winner_claims WHERE day=? AND scope=? LIMIT 1').get(day,'live'))return reply(res,409);try{const file=path.join(dir,kind+'.json'),data=JSON.stringify({runId:j.runId,time:new Date().toISOString()}),options={flag:'wx',mode:0o600};if(kind==='winner')writeFileSync(file,data,options);else await fs.writeFile(file,data,options);}catch(e){if(e.code==='EEXIST')return reply(res,409);throw e;}return reply(res,201);}
  if(type==='results'&&req.method==='PUT'&&p.length===2){const j=await body(req);if(!runOk(j.runId)||j.report?.day!==day||(j.report?.mode!==undefined&&j.report.mode!=='live')||typeof j.csv!=='string'||!(j.png===null||typeof j.png==='string'))return reply(res,400);const dir=path.join(root,day,'runs',j.runId);await fs.mkdir(dir,{recursive:true});const tmp=path.join(dir,'.'+randomUUID());await fs.mkdir(tmp);try{await fs.writeFile(path.join(tmp,'report.json'),JSON.stringify(j.report,null,2));await fs.writeFile(path.join(tmp,'ranking.csv'),j.csv);if(j.png!==null){const png=Buffer.from(j.png,'base64');if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')return reply(res,400);await fs.writeFile(path.join(tmp,'ranking.png'),png);}const final=path.join(dir,'snapshot');try{await fs.rename(tmp,final);}catch(e){if(['EEXIST','ENOTEMPTY'].includes(e.code)){const names=(await fs.readdir(tmp)).sort(),previous=(await fs.readdir(final)).sort();if(JSON.stringify(names)!==JSON.stringify(previous))return reply(res,409,{error:'snapshot_conflict'});for(const name of names)if(!(await fs.readFile(path.join(tmp,name))).equals(await fs.readFile(path.join(final,name))))return reply(res,409,{error:'snapshot_conflict'});return reply(res,200,{alreadyStored:true});}throw e;}return reply(res,201);}finally{await fs.rm(tmp,{recursive:true,force:true});}}
  return reply(res,404);}catch(e){return reply(res,e.message==='oversize'?413:400);}}).listen(port,'127.0.0.1',function(){console.log(`Receiver listening on 127.0.0.1:${this.address().port}`)});

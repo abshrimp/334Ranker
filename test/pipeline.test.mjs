@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {settings} from '../src/settings.mjs';
 import {finalize} from '../src/finalize.mjs';
-import {canPublishTop,publishOnce,winnerPostUrl,saveReport} from '../src/report.mjs';
+import {canPublishTop,publishOnce,saveReport} from '../src/report.mjs';
 const day='2026-12-07';
 const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0,distanceMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
 async function withDir(fn){const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-'));try{await fn({...settings({}),output,publish:true,receiver:'https://example.test',token:'mock'});}finally{await fs.rm(output,{recursive:true,force:true});}}
@@ -36,13 +36,6 @@ test('native model has Name, ID and Result in order without Source',async()=>{
  assert.equal((await rankingModel(report,settings({}),{avatars:false})).rows[0].username,'—');
 });
 
-test('winner links use the screen name and safely fall back when unavailable',()=>{
- const id='2129283384065352153';
- assert.equal(winnerPostUrl({username:'example_123',id}),`https://x.com/example_123/status/${id}`);
- assert.equal(winnerPostUrl({username:null,id}),`https://x.com/i/web/status/${id}`);
- assert.equal(winnerPostUrl({username:'invalid/name',id}),`https://x.com/i/web/status/${id}`);
- assert.throws(()=>winnerPostUrl({username:'example_123',id:'not-an-id'}),/Invalid winner post ID/);
-});
 
 test('saved reports and CSV omit redundant timing fields without mutating ranking',()=>withDir(async c=>{
  const report=sample();Object.assign(report.ranking[0],{timeJst:'03:33:59.995',elapsedMs:-5,distanceMs:5});
@@ -53,16 +46,17 @@ test('saved reports and CSV omit redundant timing fields without mutating rankin
  assert.equal(report.ranking[0].distanceMs,5);assert.equal(report.ranking[0].timeJst,'03:33:59.995');
 }));
 
-test('all tied winners are quoted while image rendering proceeds, then final snapshot includes every state',()=>withDir(async c=>{
+test('all tied winners are quoted while image rendering proceeds, then final snapshot includes every state',{timeout:5000},()=>withDir(async c=>{
  const report=sample();report.publication.winner='disabled';report.mode='live';
  report.ranking.push({rank:1,id:'2',userId:'2',elapsedMs:0},{rank:3,id:'3',userId:'3',elapsedMs:1});
  const claims=[],quotes=[];
- let releaseQuote,renderStarted=false;
+ let releaseQuote,releaseRender;
  const rendered=new Promise(resolve=>{releaseQuote=resolve;});
+ const quoted=new Promise(resolve=>{releaseRender=resolve;});
  const result=await finalize(report,c,{today:day,publishWinnerPosts:true,
   claimFn:async(_,d,k)=>{claims.push(k);return true;},
-  publisher:{quote:async(text,id)=>{await rendered;assert.ok(renderStarted);quotes.push([text,id]);return '10'+id;},upload:async()=> 'media',post:async()=>{assert.equal(quotes.length,2);return '99';}},
-  renderFn:async()=>{renderStarted=true;releaseQuote();return {data:Buffer.from('sample'),png:'test'};},
+  publisher:{quote:async(text,id)=>{releaseRender();await rendered;quotes.push([text,id]);return '10'+id;},upload:async()=> 'media',post:async()=>{assert.equal(quotes.length,2);return '99';}},
+  renderFn:async()=>{releaseQuote();await quoted;return {data:Buffer.from('sample'),png:'test'};},
   deliverFn:async(_,r)=>{assert.deepEqual(r.publication.winner.items.map(i=>i.id),['101','102']);assert.equal(r.publication.top.id,'99');}
  });
  assert.equal(result.failed,false);assert.deepEqual(claims,['winner-1','winner-2','top']);assert.deepEqual(quotes,[["Today's winner",'1'],["Today's winner",'2']]);

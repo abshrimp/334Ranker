@@ -5,14 +5,6 @@ import {csvFor,compactReport} from './live-ranking.mjs';
 import {claim} from './delivery.mjs';
 import {publicationDateAllowed} from './run-mode.mjs';
 
-export function winnerPostUrl(winner) {
-  const id = winner?.id;
-  if (typeof id !== 'string' || !/^\d+$/.test(id)) throw Error('Invalid winner post ID');
-  const username = winner.username;
-  const account = typeof username === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(username) ? username : 'i/web';
-  return `https://x.com/${account}/status/${id}`;
-}
-
 export function reportPath(c, day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Invalid report date');
   return path.join(c.output, day);
