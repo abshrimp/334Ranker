@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
-from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
 from .config import CollectorConfig
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
@@ -45,7 +45,7 @@ def is_login_url(url):
 
 
 def is_transient_browser_error(exc):
-    return isinstance(exc, PlaywrightTimeout) or any(s in str(exc) for s in (
+    return isinstance(exc, PatchrightTimeout) or any(s in str(exc) for s in (
         'ERR_CONNECTION_RESET', 'ERR_CONNECTION_TIMED_OUT', 'ERR_TIMED_OUT',
         'ERR_NETWORK_CHANGED', 'ERR_INTERNET_DISCONNECTED', 'ERR_CONNECTION_CLOSED',
         'ERR_NAME_NOT_RESOLVED',
@@ -75,7 +75,7 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('ログインまたはアカウント確認画面に移動しました。')
     try:
         await page.get_by_test_id('SideNav_AccountSwitcher_Button').wait_for(state='visible', timeout=config.timeout_ms)
-    except PlaywrightTimeout as exc:
+    except PatchrightTimeout as exc:
         if is_login_url(page.url):
             raise SessionError('ログインまたはアカウント確認画面に移動しました。') from exc
         raise TransientError('ログイン済みの画面を確認できませんでした。') from exc
@@ -151,7 +151,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
                 data = await asyncio.wait_for(resp.json(), config.response_timeout_ms / 1000)
             except asyncio.TimeoutError as exc:
                 raise TransientError('検索レスポンスの読み込みがタイムアウトしました。') from exc
-            except PlaywrightError as exc:
+            except PatchrightError as exc:
                 if is_transient_browser_error(exc):
                     raise TransientError('検索レスポンスの取得中に一時的な通信エラーが発生しました。') from exc
                 raise ResponseError('検索レスポンスを読み込めません。') from exc
@@ -201,8 +201,16 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     try:
         if on_status is not None:
             on_status('browser-start')
-        browser = await p.chromium.launch(headless=config.headless, timeout=config.timeout_ms)
-        context = await browser.new_context(storage_state=state, **config.extra_context_args)
+        context = await p.chromium.launch_persistent_context(
+            user_data_dir=str(config.user_data_dir) if getattr(config, "user_data_dir", None) else ".patchright_profile",
+            channel="chrome",
+            headless=False,
+            no_viewport=True,
+            storage_state=state,
+            timeout=config.timeout_ms,
+            **config.extra_context_args,
+        )
+        browser = None
         page = await context.new_page()
         page.set_default_timeout(config.timeout_ms)
         if config.start_at_ms is not None:
@@ -261,13 +269,13 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     except CollectionError:
         await capture('05-error')
         raise
-    except PlaywrightError as exc:
+    except PatchrightError as exc:
         await capture('05-error')
         if page is not None:
             check_failures()
         if is_transient_browser_error(exc):
             raise TransientError('ブラウザ操作中に一時的な通信エラーまたはタイムアウトが発生しました。') from exc
-        raise CollectionError('ブラウザ操作に失敗しました。Chromium の導入・設定・起動状態を確認してください。') from exc
+        raise CollectionError('ブラウザ操作に失敗しました。Chrome の導入・設定・起動状態を確認してください。') from exc
     finally:
         if listening:
             try:
@@ -279,11 +287,11 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        for resource in (context, browser):
+        for resource in (context,):
             if resource is not None:
                 try:
                     await asyncio.wait_for(resource.close(), config.timeout_ms / 1000)
-                except (PlaywrightError, asyncio.TimeoutError):
+                except (PatchrightError, asyncio.TimeoutError):
                     log.warning('ブラウザリソースの終了処理に失敗しました。')
 
 

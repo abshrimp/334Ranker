@@ -104,9 +104,9 @@ jobs:
       - name: Install x-search dependencies
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         run: python -m pip install -q -e ./x_search pytest
-      - name: Install Playwright Chromium
+      - name: Install Patchright Chrome
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
-        run: python -m playwright install chromium
+        run: python -m patchright install chrome
       - name: Test x-search (Python)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         run: python -m pytest -q x_search/tests

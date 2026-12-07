@@ -4,7 +4,7 @@ import pytest
 from x_search import collector
 from x_search.config import CollectorConfig
 from x_search.errors import SessionError, TransientError
-from playwright.async_api import TimeoutError as PlaywrightTimeout
+from patchright.async_api import TimeoutError as PatchrightTimeout
 
 def test_wait_until_absolute_timestamp():
     clock = [1000]
@@ -42,7 +42,7 @@ def test_login_redirect_stops_before_search():
 
 def test_unconfirmed_login_retries():
     page = page_mock()
-    page.get_by_test_id.return_value.wait_for.side_effect = PlaywrightTimeout('timeout')
+    page.get_by_test_id.return_value.wait_for.side_effect = PatchrightTimeout('timeout')
     with pytest.raises(TransientError):
         asyncio.run(collector.prepare_session(page, CollectorConfig('334', start_at_ms=0)))
 

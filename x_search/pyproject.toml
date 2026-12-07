@@ -3,7 +3,7 @@ name = "x-search"
 version = "0.1.0"
 description = "X (Twitter) search timeline collector via Playwright response interception"
 requires-python = ">=3.10"
-dependencies = ["playwright>=1.40"]
+dependencies = ["patchright>=1.0"]
 
 [project.scripts]
 x-search = "scripts.collect:main"
