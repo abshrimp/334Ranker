@@ -18,11 +18,12 @@ test('GET parameters, fixed features, OAuth header, pagination and checkpoint',a
  let n=0;const checkpoints=[];
  const client=new AndroidSearchClient(creds,{fetcher:async(u,o)=>{
   n++;assert.equal(u.origin,'https://api.x.com');assert.equal(u.pathname,`/graphql/${QUERY_ID}/SearchTimelineQuery`);
-  assert.equal(o.method,'GET');assert.equal(o.redirect,'manual');assert.match(o.headers.Authorization,/^OAuth /);assert.equal(o.headers.Cookie,'lang=en');
+  assert.equal(o.method,'GET');assert.equal(o.redirect,'manual');assert.ok(o.headers.Authorization.startsWith('OAuth realm="https://api.twitter.com/", '));assert.equal(o.headers.Cookie,'lang=en');
+  assert.equal(o.headers['X-Twitter-Polling'],'true');assert.equal(o.headers['Accept-Encoding'],'gzip, deflate, br');
   for(const h of ['Trusted-Device-Id','X-Client-Uuid','X-Twitter-Client-Deviceid','X-Twitter-Client-Adid','X-Twitter-Client-Limit-Ad-Tracking'])assert.equal(o.headers[h],undefined);
   assert.deepEqual(JSON.parse(u.searchParams.get('features')),FEATURES);assert.equal(Object.keys(FEATURES).length,13);
   const vars=JSON.parse(u.searchParams.get('variables'));
-  assert.deepEqual(vars,{query:'"334" since_time:123 -filter:retweets',timeline_type:'Latest',query_source:'typed_query',count:30,...(n===2?{cursor:'abc+/='}:{}),autoplay_enabled:null,context:null,cards_platform:null,include_cta:false});
+  assert.deepEqual(vars,{query:'"334" since_time:123 -filter:retweets',timeline_type:'Latest',query_source:'typed_query',count:30,cursor:n===2?'abc+/=':null,autoplay_enabled:null,context:null,cards_platform:null,include_cta:false});
   return response(n===1?body([add(tweet),replace(cursor('Bottom','abc+/='))]):body([add()]));
  }});
  const r=await client.search(day,3,{query:'"334" since_time:123 -filter:retweets',onPage:p=>checkpoints.push(p.pages)});

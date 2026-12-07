@@ -54,7 +54,7 @@ export function oauthHeader(method,url,c,{nonce=randomBytes(24).toString('hex'),
  const normalized=pairs.map(([k,v])=>`${k}=${v}`).join('&');
  const base=[method.toUpperCase(),u.origin+u.pathname,normalized].map(pct).join('&');
  oauth.oauth_signature=createHmac('sha1',`${pct(c.consumerSecret)}&${pct(c.tokenSecret)}`).update(base).digest('base64');
- return 'OAuth '+Object.entries(oauth).map(([k,v])=>`${k}="${pct(v)}"`).join(', ');
+ return 'OAuth realm="https://api.twitter.com/", '+Object.entries(oauth).map(([k,v])=>`${k}="${pct(v)}"`).join(', ');
 }
 export function parseAndroidPage(body){
  const instructions=body?.data?.search?.timeline_response?.timeline?.instructions;
@@ -94,7 +94,7 @@ export class AndroidSearchClient{
   }
  }
  async page(query,cursor,options={}){
-  const variables={query,timeline_type:'Latest',query_source:'typed_query',count:options.count??30,...(cursor?{cursor}:{}),autoplay_enabled:null,context:null,cards_platform:null,include_cta:false};
+  const variables={query,timeline_type:'Latest',query_source:'typed_query',count:options.count??30,cursor:cursor??null,autoplay_enabled:null,context:null,cards_platform:null,include_cta:false};
   const u=new URL(ENDPOINT);
   u.searchParams.set('variables',JSON.stringify(variables));
   u.searchParams.set('features',JSON.stringify(FEATURES));
@@ -104,6 +104,7 @@ export class AndroidSearchClient{
    'X-Twitter-Api-Version':'5','X-Twitter-Client':'TwitterAndroid',
    'X-Twitter-Client-Flavor':'beta','X-Twitter-Client-Version':'12.49.0-prod.01',
    'Accept-Language':'en-US','X-Twitter-Client-Language':'en-US','X-Twitter-Active-User':'yes',
+   'X-Twitter-Polling':'true','Accept-Encoding':'gzip, deflate, br',
    ...this.extraHeaders,
    Authorization:this.sign('GET',u,this.credentials)
   };
