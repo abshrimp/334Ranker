@@ -1,4 +1,5 @@
 import {localDay} from './timezone.mjs';
+import {publishWinners} from './winners.mjs';
 import {render} from './render.mjs';
 import {Publisher} from './publish.mjs';
 import {deliver} from './delivery.mjs';
@@ -7,10 +8,16 @@ import {retry} from './retry.mjs';
 import {csvFor} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
-export async function finalize(report,c,{publisher=null,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=localDay(Date.now(),c.timezone),wait}={}) {
+export async function finalize(report,c,{publisher=null,publishWinnerPosts=false,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=localDay(Date.now(),c.timezone),wait}={}) {
   c=isolateTest({...c},report.mode);
   if(report.mode==='test'&&report.testPublishRequested!==true)c.publish=false;
   let png,failed=false; report.publication??={winner:'disabled',top:'disabled'};
+  // Start winner publication before rendering; join before the image mutation and final snapshot.
+  const winnerTask=publishWinnerPosts&&c.publish&&report.paginationExhausted===true&&report.ranking.some(r=>r.rank===1)&&publicationDateAllowed(c,report,today)
+    ? (async()=>{
+       try{publisher=publisher??await makePublisher();return await publishWinners(c,report,publisher,{claimFn,today});}
+       catch(e){report.publication.winner={...((typeof report.publication.winner==='object'&&report.publication.winner)||{}),state:'review_required',...(e.status?{httpStatus:e.status}:{})};console.error('Winner publication stopped');return false;}
+      })() : Promise.resolve(true);
   // An in-progress checkpoint may be rendered and saved, never published as final.
   try {
     const r=await retry(async attempt=>{
@@ -20,6 +27,7 @@ export async function finalize(report,c,{publisher=null,renderFn=render,deliverF
     },{attempts:c.renderAttempts??3,baseMs:c.retryBaseMs,maxDelayMs:c.retryMaxDelayMs,shouldRetry:()=>true,wait,onRetry:()=>console.warn('Render failed; retrying (last attempt without avatars)')});
     png=r.data;delete report.renderError;console.log(`PNG ready: ${r.png}`);
   } catch(e) {failed=true;report.renderError=e.message;report.render={state:'failed'};console.error('Render failed: '+e.message);}
+  if(!await winnerTask)failed=true;
   // Winner and top have independent durable claims. A winner failure does not prevent top,
   // except when the service explicitly rejects access or rate-limits the account.
   if(png&&canPublishTop(c,report,today)) {

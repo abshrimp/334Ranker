@@ -85,7 +85,7 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 Secret の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
 
-投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
+投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。同率1位が複数いる場合は全員の元投稿を個別に引用します。Buffer の Twitter `retweet` メタデータに元投稿 ID と `WINNER_TEXT` を指定し、優勝者ごとの予約（`winner_claims`）で重複を防止します。引用投稿は同じチャンネルで順次送信しますが、画像生成は並行で行います。最終画像投稿と結果サーバーへの保存は引用処理終了後に行い、全員の投稿状態を結果 JSON に記録します。旧方式の日付単位の優勝者予約が残っている日は重複防止のため新規引用を抑止します。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
 
 検索は Android 版 GraphQL の `SearchTimelineQuery`（`api.x.com`）を使用します。Query ID と Features はコード内に固定しています。OAuth 1.0a（HMAC-SHA1）の署名・nonce・timestamp はリクエストごとに生成します。検索モードは `Latest` とし、Bottom カーソルでページネーションします。
 

@@ -42,9 +42,13 @@ export class Publisher {
   if(typeof asset.id!=='string'||!asset.id||asset.status!=='ready'||asset.type!=='image')throw Error('Buffer image upload not confirmed');
   return asset.id;
  }
- async post(text,mediaId=null){
+ async quote(text,postId){
+  if(typeof postId!=='string'||!/^\d{1,30}$/.test(postId))throw Error('Invalid quoted post ID');
+  return this.post(text,null,{retweet:{id:postId,comment:text}});
+ }
+ async post(text,mediaId=null,twitterMetadata=null){
   await this.checkChannel();
-  const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false};
+  const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false,...(twitterMetadata?{metadata:{twitter:twitterMetadata}}:{})};
   const data=await this.graphql('mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { '+fields+' } } ... on MutationError { message } } }',{input});
   let post=data.createPost?.post;
   const bufferId=post?.id;

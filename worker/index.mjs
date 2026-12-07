@@ -4,7 +4,8 @@ const json=(status,data={})=>Response.json(data,{status,headers:{'Cache-Control'
 const okId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const numericId=v=>typeof v==='string'&&/^\d{1,30}$/.test(v);
 const okDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-const kindOk=v=>v==='winner'||v==='top'||v==='error'||v==='observation';
+const winnerKind=v=>typeof v==='string'&&/^winner-\d{1,30}$/.test(v);
+const kindOk=v=>v==='winner'||v==='top'||v==='error'||v==='observation'||winnerKind(v);
 class BadRequest extends Error {constructor(status,message){super(message);this.status=status;}}
 function auth(request,env){const a=Buffer.from(request.headers.get('authorization')||''),b=Buffer.from('Bearer '+env.RESULT_SERVER_TOKEN);return a.length===b.length&&timingSafeEqual(a,b);}
 async function body(request,limit){
@@ -57,6 +58,19 @@ export default {async fetch(request,env){
   const limit=Number(env.MAX_BODY_BYTES||20000000);if(!Number.isSafeInteger(limit)||limit<1||limit>20000000)return json(503,{error:'invalid_body_limit'});
   if(type==='claims'&&p.length===3&&kindOk(kind)&&request.method==='POST'){
    const j=await body(request,Math.min(limit,4096));if(!okId(j?.runId)||(test&&!okId(j.claimScope)))return json(400,{error:'invalid_claim'});
+   if(winnerKind(kind)){
+    const scope=test?'test:'+j.claimScope:'live',userId=kind.slice(7);
+    const legacy=test?"SELECT 1 FROM test_claims WHERE day=? AND claim_scope=? AND kind='winner'":"SELECT 1 FROM claims WHERE day=? AND kind='winner'";
+    const result=await env.DB.prepare(`INSERT INTO winner_claims SELECT ?,?,?,?,? WHERE NOT EXISTS (${legacy}) ON CONFLICT DO NOTHING`)
+     .bind(day,scope,userId,j.runId,new Date().toISOString(),day,...(test?[j.claimScope]:[])).run();
+    return json(result.meta.changes===1?201:409);
+   }
+   if(kind==='winner'){
+    const scope=test?'test:'+j.claimScope:'live';
+    const values=[day,...(test?[j.claimScope]:[]),kind,j.runId,new Date().toISOString()];
+    const result=await env.DB.prepare(`INSERT INTO ${prefix}claims SELECT ${values.map(()=>'?').join(',')} WHERE NOT EXISTS (SELECT 1 FROM winner_claims WHERE day=? AND scope=?) ON CONFLICT DO NOTHING`).bind(...values,day,scope).run();
+    return json(result.meta.changes===1?201:409);
+   }
    if(kind==='observation'){
     if(test)return json(404,{error:'not_found'});
     const result=await env.DB.prepare('INSERT INTO observation_claims VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(day,j.runId,new Date().toISOString()).run();

@@ -52,3 +52,27 @@ test('saved reports and CSV omit redundant timing fields without mutating rankin
  assert.equal(saved.ranking[0].elapsedMs,-5);assert.ok(!('distanceMs' in saved.ranking[0]));assert.ok(!('timeJst' in saved.ranking[0]));
  assert.equal(report.ranking[0].distanceMs,5);assert.equal(report.ranking[0].timeJst,'03:33:59.995');
 }));
+
+test('all tied winners are quoted while image rendering proceeds, then final snapshot includes every state',()=>withDir(async c=>{
+ const report=sample();report.publication.winner='disabled';report.mode='live';
+ report.ranking.push({rank:1,id:'2',userId:'2',elapsedMs:0},{rank:3,id:'3',userId:'3',elapsedMs:1});
+ const claims=[],quotes=[];
+ let releaseQuote,renderStarted=false;
+ const rendered=new Promise(resolve=>{releaseQuote=resolve;});
+ const result=await finalize(report,c,{today:day,publishWinnerPosts:true,
+  claimFn:async(_,d,k)=>{claims.push(k);return true;},
+  publisher:{quote:async(text,id)=>{await rendered;assert.ok(renderStarted);quotes.push([text,id]);return '10'+id;},upload:async()=> 'media',post:async()=>{assert.equal(quotes.length,2);return '99';}},
+  renderFn:async()=>{renderStarted=true;releaseQuote();return {data:Buffer.from('sample'),png:'test'};},
+  deliverFn:async(_,r)=>{assert.deepEqual(r.publication.winner.items.map(i=>i.id),['101','102']);assert.equal(r.publication.top.id,'99');}
+ });
+ assert.equal(result.failed,false);assert.deepEqual(claims,['winner-1','winner-2','top']);assert.deepEqual(quotes,[["Today's winner",'1'],["Today's winner",'2']]);
+}));
+test('duplicate individual winner is skipped; rate limit stops later quotes and image mutation',()=>withDir(async c=>{
+ const report=sample();report.mode='live';report.publication.winner='disabled';
+ report.ranking.push({rank:1,id:'2',userId:'2',elapsedMs:0},{rank:1,id:'3',userId:'3',elapsedMs:0});
+ const calls=[];
+ const result=await finalize(report,c,{today:day,publishWinnerPosts:true,claimFn:async(_,d,k)=>k!=='winner-1',
+  publisher:{quote:async(text,id)=>{calls.push(id);throw Object.assign(Error('rate limit'),{status:429});},upload:async()=>assert.fail('must not upload')},
+  renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async()=>{}});
+ assert.equal(result.failed,true);assert.deepEqual(calls,['2']);assert.deepEqual(report.publication.winner.items.map(i=>i.state),['already-claimed','review_required','skipped']);assert.equal(report.publication.top.state,'skipped');
+}));

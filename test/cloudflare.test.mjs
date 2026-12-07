@@ -9,9 +9,10 @@ const schema=readFileSync(new URL('../worker/migrations/0001_initial.sql',import
 const compactSchema=readFileSync(new URL('../worker/migrations/0002_compact_rankings.sql',import.meta.url),'utf8');
 const errorSchema=readFileSync(new URL('../worker/migrations/0003_error_claims.sql',import.meta.url),'utf8');
 const observationSchema=readFileSync(new URL('../worker/migrations/0004_observation_claims.sql',import.meta.url),'utf8');
+const winnerSchema=readFileSync(new URL('../worker/migrations/0005_winner_claims.sql',import.meta.url),'utf8');
 const day='2026-12-06';
 function fixture(){
- const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema+compactSchema+errorSchema+observationSchema);
+ const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema+compactSchema+errorSchema+observationSchema+winnerSchema);
  let failBatch=false,failR2=false;
  const DB={prepare(query){return {query,params:[],bind(...params){return {...this,params}},async first(){return sql.prepare(query).get(...this.params)??null},async run(){return {meta:sql.prepare(query).run(...this.params)}}}},async batch(statements){sql.exec('BEGIN');try{for(const [i,s] of statements.entries()){if(failBatch&&i===1)throw Error('simulated DB failure');sql.prepare(s.query).run(...s.params);}sql.exec('COMMIT');}catch(e){sql.exec('ROLLBACK');throw e;}}};
  const objects=new Map();const FILES={async put(key,value,opts){if(failR2)throw Error('simulated R2 failure');objects.set(key,{value:Buffer.from(value),opts});},async head(key){return objects.get(key)??null;}};
@@ -83,4 +84,17 @@ test('observation claims are independent, live-only and unique per day',async()=
  assert.equal((await f.send('test/'+route,'POST',{runId:'a',claimScope:'test'})).status,404);
  assert.equal((await f.send('claims/'+day+'/winner','POST',{runId:'a'})).status,201);
  assert.equal((await f.send('claims/2026-12-07/observation','POST',{runId:'a'})).status,201);
+}finally{f.sql.close();}});
+
+test('individual winner reservations isolate users, test scopes, and legacy claims',async()=>{const f=fixture();try{
+ const route='claims/'+day+'/winner-1';
+ const replies=await Promise.all([f.send(route,'POST',{runId:'a'}),f.send(route,'POST',{runId:'b'})]);
+ assert.deepEqual(replies.map(r=>r.status).sort(),[201,409]);
+ assert.equal((await f.send('claims/'+day+'/winner-2','POST',{runId:'a'})).status,201);
+ assert.equal((await f.send('claims/'+day+'/winner','POST',{runId:'a'})).status,409);
+ assert.equal((await f.send('test/'+route,'POST',{runId:'a',claimScope:'t'})).status,201);
+ assert.equal((await f.send('test/'+route,'POST',{runId:'b',claimScope:'t'})).status,409);
+ assert.equal((await f.send('test/'+route,'POST',{runId:'b',claimScope:'u'})).status,201);
+ assert.equal((await f.send('claims/2026-12-07/winner','POST',{runId:'a'})).status,201);
+ assert.equal((await f.send('claims/2026-12-07/winner-1','POST',{runId:'b'})).status,409);
 }finally{f.sql.close();}});

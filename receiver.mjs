@@ -6,6 +6,10 @@ const token=process.env.RESULT_SERVER_TOKEN;if(!token)throw Error('RESULT_SERVER
 const dbPath=path.join(root,'tests.sqlite3');
 const db=new DatabaseSync(dbPath);await fs.chmod(dbPath,0o600);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS winner_claims (
+ day TEXT NOT NULL, scope TEXT NOT NULL, user_id TEXT NOT NULL, run_id TEXT NOT NULL, claimed_at TEXT NOT NULL,
+ PRIMARY KEY(day,scope,user_id)
+);
 CREATE TABLE IF NOT EXISTS error_claims (
  day TEXT NOT NULL, scope TEXT NOT NULL, run_id TEXT NOT NULL, claimed_at TEXT NOT NULL,
  PRIMARY KEY(day,scope)
@@ -27,6 +31,17 @@ const reply=(res,status,body={})=>{res.writeHead(status,{'content-type':'applica
 async function body(req){let n=0;const chunks=[];for await(const b of req){n+=b.length;if(n>max)throw Error('oversize');chunks.push(b);}return JSON.parse(Buffer.concat(chunks));}
 const dayOk=d=>/^\d{4}-\d{2}-\d{2}$/.test(d);const runOk=r=>typeof r==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(r);
 http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authorization||'');if(got.length!==auth.length||!timingSafeEqual(got,auth))return reply(res,401);const p=new URL(req.url,'http://local').pathname.split('/').filter(Boolean);const test=p[0]==='test';if(test)p.shift();const [type,day,kind]=p;if(!dayOk(day??''))return reply(res,404);
+ if(type==='claims'&&req.method==='POST'&&p.length===3&&/^winner-\d{1,30}$/.test(kind)){
+  const j=await body(req);if(!runOk(j.runId)||(test&&!runOk(j.claimScope)))return reply(res,400);
+  const scope=test?'test:'+j.claimScope:'live';
+  if(test){
+   if(db.prepare("SELECT 1 FROM test_claims WHERE day=? AND claim_scope=? AND kind='winner'").get(day,j.claimScope))return reply(res,409);
+  }else{
+   try{await fs.access(path.join(root,day,'claims','winner.json'));return reply(res,409);}catch(err){if(err.code!=='ENOENT')throw err;}
+  }
+  const result=db.prepare('INSERT OR IGNORE INTO winner_claims VALUES (?,?,?,?,?)').run(day,scope,kind.slice(7),j.runId,new Date().toISOString());
+  return reply(res,result.changes===1?201:409);
+ }
  if(type==='claims'&&req.method==='POST'&&p.length===3&&kind==='error'){
   const j=await body(req);if(!runOk(j.runId)||(test&&!runOk(j.claimScope)))return reply(res,400);
   if(!test){
@@ -42,6 +57,7 @@ http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authori
  if(test){
   if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top'].includes(kind)){
    const j=await body(req);if(!runOk(j.runId)||!runOk(j.claimScope))return reply(res,400);
+   if(kind==='winner'&&db.prepare('SELECT 1 FROM winner_claims WHERE day=? AND scope=? LIMIT 1').get(day,'test:'+j.claimScope))return reply(res,409);
    const r=testClaim.run(day,j.claimScope,kind,j.runId,new Date().toISOString());return reply(res,r.changes===1?201:409);
   }
   if(type==='results'&&req.method==='PUT'&&p.length===2){
@@ -54,6 +70,6 @@ http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authori
   }
   return reply(res,404);
  }
-if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top','observation'].includes(kind)){const j=await body(req);if(!runOk(j.runId))return reply(res,400);const dir=path.join(root,day,'claims');await fs.mkdir(dir,{recursive:true});try{await fs.writeFile(path.join(dir,kind+'.json'),JSON.stringify({runId:j.runId,time:new Date().toISOString()}),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')return reply(res,409);throw e;}return reply(res,201);}
+if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top','observation'].includes(kind)){const j=await body(req);if(!runOk(j.runId))return reply(res,400);const dir=path.join(root,day,'claims');await fs.mkdir(dir,{recursive:true});if(kind==='winner'&&db.prepare('SELECT 1 FROM winner_claims WHERE day=? AND scope=? LIMIT 1').get(day,'live'))return reply(res,409);try{await fs.writeFile(path.join(dir,kind+'.json'),JSON.stringify({runId:j.runId,time:new Date().toISOString()}),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')return reply(res,409);throw e;}return reply(res,201);}
  if(type==='results'&&req.method==='PUT'&&p.length===2){const j=await body(req);if(!runOk(j.runId)||j.report?.day!==day||(j.report?.mode!==undefined&&j.report.mode!=='live')||typeof j.csv!=='string'||!(j.png===null||typeof j.png==='string'))return reply(res,400);const dir=path.join(root,day,'runs',j.runId);await fs.mkdir(dir,{recursive:true});const tmp=path.join(dir,'.'+randomUUID());await fs.mkdir(tmp);try{await fs.writeFile(path.join(tmp,'report.json'),JSON.stringify(j.report,null,2));await fs.writeFile(path.join(tmp,'ranking.csv'),j.csv);if(j.png!==null){const png=Buffer.from(j.png,'base64');if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')return reply(res,400);await fs.writeFile(path.join(tmp,'ranking.png'),png);}const final=path.join(dir,'snapshot');try{await fs.rename(tmp,final);}catch(e){if(['EEXIST','ENOTEMPTY'].includes(e.code)){const names=(await fs.readdir(tmp)).sort(),previous=(await fs.readdir(final)).sort();if(JSON.stringify(names)!==JSON.stringify(previous))return reply(res,409,{error:'snapshot_conflict'});for(const name of names)if(!(await fs.readFile(path.join(tmp,name))).equals(await fs.readFile(path.join(final,name))))return reply(res,409,{error:'snapshot_conflict'});return reply(res,200,{alreadyStored:true});}throw e;}return reply(res,201);}finally{await fs.rm(tmp,{recursive:true,force:true});}}
  return reply(res,404);}catch(e){return reply(res,e.message==='oversize'?413:400);}}).listen(port,'127.0.0.1',function(){console.log(`Receiver listening on 127.0.0.1:${this.address().port}`)});

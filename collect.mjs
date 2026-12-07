@@ -5,9 +5,10 @@ import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-sea
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
-import {saveReport,publishOnce,winnerPostUrl} from './src/report.mjs';
+import {saveReport} from './src/report.mjs';
+import {publishWinners} from './src/winners.mjs';
 import {finalize} from './src/finalize.mjs';
-import {selectRun,isolateTest,publicationText,publicationDateAllowed} from './src/run-mode.mjs';
+import {selectRun,isolateTest,publicationDateAllowed} from './src/run-mode.mjs';
 
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
@@ -59,12 +60,11 @@ try {
   if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   await finishObservation();
   await saveReport(c,report);
-  if(publisher&&result.exhausted&&report.ranking.length){
-    const winner=report.ranking[0];
-    if(!await publishOnce(c,report,'winner',()=>publisher.post(publicationText(c,`${c.winnerText}\n${winnerPostUrl(winner)}`))))failed=true;
+  if(collectOnly&&publisher&&result.exhausted&&report.ranking.length){
+    if(!await publishWinners(c,report,publisher))failed=true;
   }
   console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
-if(report&&!collectOnly){try{if((await finalize(report,c,{publisher})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
+if(report&&!collectOnly){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
 if(failed)process.exitCode=1;
