@@ -33,3 +33,5 @@ test('search lead is independent of ranking eligibility even with a larger confi
  const r=rankLive(day,[row(-2000,1),row(-1,2),row(0,3),row(1,4)],t,t+conf.endMs,conf);
  assert.deepEqual(r.ranking.map(x=>x.elapsedMs),[0,1]);assert.equal(r.validPosts,2);assert.equal(r.participants,2);
 });
+
+test('new rankings use elapsedMs without redundant distanceMs',()=>{const r=rankLive(day,[row(1,1),row(1,2),row(2,3)],t,t+10000,c);assert.deepEqual(r.ranking.map(x=>[x.elapsedMs,x.rank]),[[1,1],[1,1],[2,3]]);assert.ok(r.ranking.every(x=>!Object.hasOwn(x,'distanceMs')));});

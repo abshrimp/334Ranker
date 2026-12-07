@@ -89,7 +89,6 @@ jobs:
         with:
           node-version: '22'
       - name: Prepare renderer
-        id: renderer
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
         shell: bash
@@ -105,7 +104,6 @@ jobs:
           github-token: ${{ github.token }}
           path: results/
       - name: Search, publish and render
-        id: pipeline
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
         env:
@@ -137,7 +135,6 @@ jobs:
             exit 1
           fi
       - name: Recover interrupted pipeline or explicitly selected report
-        id: recover
         if: ${{ !cancelled() && steps.report.outputs.path != '' }}
         timeout-minutes: ${{ fromJSON(vars.RECOVERY_TIMEOUT_MINUTES || '15') }}
         env:

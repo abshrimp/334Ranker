@@ -3,6 +3,7 @@ import {targetFor} from './settings.mjs';
 
 // A test replays a completed time window, not a live scheduled run.
 export function selectRun(c,args=[],env=process.env,now=Date.now()){
+  if(args.some(arg=>arg.startsWith('--')&&arg!=='--test'))throw Error('Unknown command-line option');
   const mode=args.includes('--test')?'test':(env.RUN_MODE||'live');
   if(!['test','live'].includes(mode))throw Error('Invalid RUN_MODE');
   const supplied=args.filter(a=>a&&!a.startsWith('--'));

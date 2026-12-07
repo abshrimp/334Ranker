@@ -5,7 +5,7 @@ import {csvFor,compactReport} from './live-ranking.mjs';
 import {claim} from './delivery.mjs';
 import {publicationDateAllowed} from './run-mode.mjs';
 
-export function reportPath(c, day) {
+function reportPath(c, day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Invalid report date');
   return path.join(c.output, day);
 }

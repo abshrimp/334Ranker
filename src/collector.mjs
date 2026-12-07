@@ -14,7 +14,7 @@ export function graphqlRows(body) {
     if(t?.__typename==='TweetWithVisibilityResults') t=t.tweet;
     if(!t?.legacy && !t?.details) return;
     const u=t.core?.user_results?.result??t.core?.user_result?.result??t.author_results?.result;
-    rows.push({id:t.rest_id??t.legacy?.id_str,userId:t.legacy?.user_id_str??u?.rest_id,username:u?.core?.screen_name??u?.legacy?.screen_name??null,text:t.note_tweet?.note_tweet_results?.result?.text??t.details?.full_text??t.legacy?.full_text,retweet:!!(t.legacy?.retweeted_status_result||t.retweeted_status_result||t.retweeted_status_results||t.repost_results||t.legacy?.retweeted_status_id_str),displayName:u?.core?.name??u?.legacy?.name??null,avatar:u?.avatar?.image_url??u?.legacy?.profile_image_url_https??null,source:t.source??t.legacy?.source??t.details?.source??null});
+    rows.push({id:t.rest_id??t.legacy?.id_str,userId:t.legacy?.user_id_str??u?.rest_id,username:u?.core?.screen_name??u?.legacy?.screen_name??null,text:t.note_tweet?.note_tweet_results?.result?.text??t.details?.full_text??t.legacy?.full_text,retweet:!!(t.legacy?.retweeted_status_result||t.retweeted_status_result||t.retweeted_status_results||t.repost_results||t.legacy?.retweeted_status_id_str),displayName:u?.core?.name??u?.legacy?.name??null,avatar:u?.avatar?.image_url??u?.legacy?.profile_image_url_https??null});
   }
   for(const ins of instructions) {
     if(ins.type==='TimelineAddEntries') for(const e of ins.entries??[]) {

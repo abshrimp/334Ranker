@@ -81,3 +81,5 @@ test('live delays and historical replays preserve the same fixed cutoff',()=>{
  const custom=selectRun(settings({SEARCH_WAIT_MS:'8000',SEARCH_END_OFFSET_MS:'6999'}),[date],{RUN_MODE:'live'},late);
  assert.equal(custom.cutoff,custom.target+6999);assert.equal(custom.scheduled,custom.target+8000);
 });
+
+test('removed or unknown options fail instead of silently starting a full run',()=>{assert.throws(()=>selectRun(c,['--collect-only'],{},now),/Unknown command-line option/);});

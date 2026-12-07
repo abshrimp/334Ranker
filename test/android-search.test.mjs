@@ -12,7 +12,7 @@ const response=(b,status=200)=>new Response(JSON.stringify(b),{status,headers:{'
 test('Android response, nested content, replacement cursor and quote exclusion',()=>{
  const p=parseAndroidPage(body([add(tweet,cursor('Bottom','old')),replace(cursor('Top','newer')),replace(cursor('Bottom','next'))]));
  assert.equal(p.next,'next');assert.equal(p.rows.length,1);
- assert.deepEqual(p.rows[0],{id:'123',userId:'456',username:'example',text:'334',retweet:false,displayName:'Example',avatar:'https://example.test/avatar.jpg',source:null});
+ assert.deepEqual(p.rows[0],{id:'123',userId:'456',username:'example',text:'334',retweet:false,displayName:'Example',avatar:'https://example.test/avatar.jpg'});
 });
 test('GET parameters, fixed features, OAuth header, pagination and checkpoint',async()=>{
  let n=0;const checkpoints=[];

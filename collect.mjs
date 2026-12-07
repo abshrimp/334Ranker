@@ -6,7 +6,6 @@ import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
 import {saveReport} from './src/report.mjs';
-import {publishWinners} from './src/winners.mjs';
 import {finalize} from './src/finalize.mjs';
 import {selectRun,isolateTest,publicationDateAllowed} from './src/run-mode.mjs';
 
@@ -14,7 +13,6 @@ const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
 console.log(`Run mode: ${mode}; target date (${c.timezone}): ${day}${replay?' (no scheduled wait)':''}`);
-const collectOnly=args.includes('--collect-only');
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
@@ -30,8 +28,6 @@ try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
-  await saveReport(c,report);
-  const historical=replay;
   const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android'};
   report.metadata=metadata;
   await saveReport(c,report);
@@ -44,26 +40,22 @@ try {
       console.warn('Publication disabled: '+publishProblem);
     }
   }
-  if(!historical&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
+  if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
-  if(!historical&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
-  if(!historical)await waitUntil(scheduled);
+  if(!replay&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
+  if(!replay)await waitUntil(scheduled);
   const searchStarted=Date.now();
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
-  const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c)+(historical?` until_time:${Math.ceil((cutoff+1)/1000)}`:''),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});
+  const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c)+(replay?` until_time:${Math.ceil((cutoff+1)/1000)}`:''),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});
   report=makeReport(result);
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
-  await finishObservation();
-  await saveReport(c,report);
-  if(collectOnly&&publisher&&result.exhausted&&report.ranking.length){
-    if(!await publishWinners(c,report,publisher))failed=true;
-  }
+  if(observation){await finishObservation();await saveReport(c,report);}
   console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
-if(report&&!collectOnly){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
+if(report){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
 if(failed)process.exitCode=1;
