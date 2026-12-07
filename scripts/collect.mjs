@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
+import {searchBackend} from '../src/x-search-ssh.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {Publisher} from '../src/publish.mjs';
@@ -56,9 +57,11 @@ try {
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
   console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
-  const headedTest=mode==='test'&&process.env.GITHUB_ACTIONS==='true';
+  const backend=searchBackend();
+  const headedTest=backend==='local'&&mode==='test'&&process.env.GITHUB_ACTIONS==='true';
   const screenshotDir=headedTest?process.env.X_SEARCH_SCREENSHOT_DIR:null;
-  console.log('[search] Browser mode: '+(headedTest?'headed':'headless')+' | Screenshots: '+(screenshotDir?'enabled':'disabled'));
+  metadata.backend=backend;
+  console.log('[search] Backend: '+backend+' | Browser mode: '+(backend==='ssh'?'VM-managed':headedTest?'headed':'headless')+' | Local screenshots: '+(screenshotDir?'enabled':'disabled'));
   const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));

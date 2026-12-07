@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {searchBackend,sshCollector} from './x-search-ssh.mjs';
 import {createInterface} from 'node:readline';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -36,14 +37,18 @@ export function searchStatus(event){
  return {message:labels[code]+(httpStatus?' (HTTP '+httpStatus+')':''),code,...(httpStatus?{httpStatus}:{}),...(code==='page-open'&&number(event.startedAtMs)&&event.startedAtMs<=8640000000000000?{startedAtMs:event.startedAtMs}:{})};
 }
 export async function searchX(query,c,{onPage,onStatus=message=>console.log('[search] '+message),startAtMs=null,headless=true,screenshotDir=null,env=process.env,spawnProcess=spawn}={}){
+ const backend=searchBackend(env);
  const session=resolve(env.X_SEARCH_SESSION_PATH||'x_session.json');
  const retryMax=c.retryMaxDelayMs/1000;
  const retryBase=Math.min(retryMax,Math.max(0.001,c.retryBaseMs/1000));
- const args=['-m','scripts.collect','--ranker','--query',query,'--session',session,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ const shared=['--query',query,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');shared.push('--start-at-ms',String(startAtMs));}
+ const args=['-m','scripts.collect','--ranker','--session',session,...shared];
  if(headless)args.push('--headless');
  if(screenshotDir)args.push('--screenshot-dir',resolve(screenshotDir));
- if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');args.push('--start-at-ms',String(startAtMs));}
- const child=spawnProcess(env.X_SEARCH_PYTHON||'python3',args,{cwd:fileURLToPath(new URL('../x_search/',import.meta.url)),stdio:['ignore','pipe','pipe'],env});
+ // Remote session, browser mode and diagnostic paths are controlled by the VM.
+ const launch=backend==='ssh'?sshCollector(shared,env):{command:env.X_SEARCH_PYTHON||'python3',args};
+ const child=spawnProcess(launch.command,launch.args,{cwd:fileURLToPath(new URL('../x_search/',import.meta.url)),stdio:['ignore','pipe','pipe'],env});
  // Collector stderr is not copied into public logs; it may contain browser details.
  child.stderr.resume();
  const done=new Promise(resolve=>{
@@ -73,7 +78,7 @@ export async function searchX(query,c,{onPage,onStatus=message=>console.log('[se
  }
  const status=await done;
  if(status.error||status.code!==0||!final){
-  return {...last,exhausted:false,reason:'x-search-failed',diagnostic:{kind:status.error?'spawn-failed':status.signal?'interrupted':!final&&status.code===0?'missing-final':'collector-exit',...failure,exitCode:status.code??null}};
+  return {...last,exhausted:false,reason:'x-search-failed',diagnostic:{kind:status.error?'spawn-failed':status.signal?'interrupted':backend==='ssh'&&status.code===255?'ssh-failed':!final&&status.code===0?'missing-final':'collector-exit',...failure,exitCode:status.code??null}};
  }
  return final;
 }

@@ -78,7 +78,7 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 | Secret | 用途 |
 | --- | --- |
-| `X_SEARCH_SESSION_JSON` | Playwright のログイン済み storage state JSON（検索時に必須） |
+| `X_SEARCH_SESSION_JSON` | Playwright のログイン済み storage state JSON（local 検索時のみ必須） |
 | `BUFFER_API_KEY` | Buffer の個人 API キー（投稿時に必要） |
 | `RESULT_SERVER_URL` | 保存先 Worker の HTTPS URL（末尾の `/` は任意） |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
@@ -110,7 +110,11 @@ API 仕様：[TwitterPostMetadataInput](https://developers.buffer.com/types/Twit
 
 </details>
 
-#### 検索用セッションの設定
+#### VM で検索する場合（SSH）
+
+`X_SEARCH_BACKEND=ssh` を設定すると検索のみ Linux VM で実行し、集計・Swift による Apple Color Emoji 画像生成・投稿・保存は macOS の GitHub Actions で継続します。設定は [SSH 検索のセットアップ](docs/ssh-search.md) を参照してください。既定は `local` です。
+
+#### 検索用セッションの設定（local）
 
 検索には Python / Playwright の [`x_search`](x_search/README.md) を使用します。
 
@@ -232,6 +236,8 @@ API の成功は起動受付のみを示し、ランナーの即時割当や集�
 | `SPECIAL_RESULT_MS` | `334` | 特別掲載の経過時間（ms） |
 | `SPECIAL_RANK` | `334` | 特別掲載の順位 |
 | `NEAR_RESULT_MS` | `10` | 近接記録の色分け閾値（ms、未満） |
+| `X_SEARCH_BACKEND` | `local` | 検索実行先（`local` / `ssh`） |
+| `X_SEARCH_SSH_PORT` | `22` | SSH 接続ポート（ssh のみ） |
 | `X_SEARCH_PREPARE_BEFORE_SECONDS` | `120` | 検索開始の何秒前にブラウザを準備するか（`0` は事前待機なし） |
 | `X_SEARCH_MAX_SCROLL` | `30` | 最大スクロール回数 |
 | `X_SEARCH_SCROLL_WAIT_MS` | `2500` | スクロール後の待機時間（ms） |
