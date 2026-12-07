@@ -47,8 +47,8 @@ env:
   SPECIAL_RESULT_MS: ${{ vars.SPECIAL_RESULT_MS || '334' }}
   SPECIAL_RANK: ${{ vars.SPECIAL_RANK || '334' }}
   NEAR_RESULT_MS: ${{ vars.NEAR_RESULT_MS || '10' }}
-  PAGE_COUNT: ${{ vars.PAGE_COUNT || '30' }}
-  MAX_PAGES: ${{ vars.MAX_PAGES || '30' }}
+  X_SEARCH_MAX_SCROLL: ${{ vars.X_SEARCH_MAX_SCROLL || '30' }}
+  X_SEARCH_SCROLL_WAIT_MS: ${{ vars.X_SEARCH_SCROLL_WAIT_MS || '2500' }}
   HTTP_TIMEOUT_MS: ${{ vars.HTTP_TIMEOUT_MS || '20000' }}
   IMAGE_SCALE: ${{ vars.IMAGE_SCALE || '3' }}
   AVATAR_TIMEOUT_MS: ${{ vars.AVATAR_TIMEOUT_MS || '5000' }}
@@ -93,6 +93,16 @@ jobs:
         timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
         shell: bash
         run: bash scripts/setup-renderer.sh
+      - uses: actions/setup-python@v5
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        with:
+          python-version: '3.12'
+      - name: Prepare x-search
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        run: |
+          python -m pip install -e ./x_search pytest
+          python -m playwright install chromium
+          python -m pytest x_search/tests
       - name: Test
         run: npm test
       - name: Recover saved artifact (manual only)
@@ -107,20 +117,24 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
         env:
-          X_SEARCH_OAUTH_CONSUMER_KEY: ${{ secrets.X_SEARCH_OAUTH_CONSUMER_KEY }}
-          X_SEARCH_OAUTH_CONSUMER_SECRET: ${{ secrets.X_SEARCH_OAUTH_CONSUMER_SECRET }}
-          X_SEARCH_OAUTH_TOKEN: ${{ secrets.X_SEARCH_OAUTH_TOKEN }}
-          X_SEARCH_OAUTH_TOKEN_SECRET: ${{ secrets.X_SEARCH_OAUTH_TOKEN_SECRET }}
-          X_SEARCH_TRUSTED_DEVICE_ID: ${{ secrets.X_SEARCH_TRUSTED_DEVICE_ID }}
-          X_SEARCH_CLIENT_UUID: ${{ secrets.X_SEARCH_CLIENT_UUID }}
-          X_SEARCH_CLIENT_DEVICE_ID: ${{ secrets.X_SEARCH_CLIENT_DEVICE_ID }}
-          X_SEARCH_CLIENT_ADID: ${{ secrets.X_SEARCH_CLIENT_ADID }}
-          X_SEARCH_LIMIT_AD_TRACKING: ${{ secrets.X_SEARCH_LIMIT_AD_TRACKING }}
+          X_SEARCH_SESSION_JSON: ${{ secrets.X_SEARCH_SESSION_JSON }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-        run: node scripts/collect.mjs "$TARGET_DAY"
+        shell: bash
+        run: |
+          umask 077
+          export X_SEARCH_SESSION_PATH="$(mktemp "$RUNNER_TEMP/x-search-session.XXXXXX")"
+          trap 'rm -f "$X_SEARCH_SESSION_PATH"' EXIT
+          if [[ -z "$X_SEARCH_SESSION_JSON" ]]; then
+            echo "::error::X_SEARCH_SESSION_JSON is required"
+            exit 1
+          fi
+          printf '%s' "$X_SEARCH_SESSION_JSON" > "$X_SEARCH_SESSION_PATH"
+          unset X_SEARCH_SESSION_JSON
+          export X_SEARCH_PYTHON=python
+          node scripts/collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
         id: report
         if: ${{ !cancelled() }}

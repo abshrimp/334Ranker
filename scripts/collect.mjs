@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
-import {AndroidSearchClient,androidCredentials,QUERY_ID} from '../src/android-search.mjs';
+import {searchX} from '../src/x-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {Publisher} from '../src/publish.mjs';
@@ -28,10 +28,9 @@ try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
-  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android'};
+  const metadata={operation:'SearchTimeline',source:'x-search'};
   report.metadata=metadata;
   await saveReport(c,report);
-  const client=new AndroidSearchClient(androidCredentials());
   if(c.publish){
     try{
       publisher=new Publisher(c);
@@ -49,10 +48,10 @@ try {
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
-  const result=await client.search(day,c.maxPages,{readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,onPage:async p=>{report=makeReport(p);await saveReport(c,report);},query:liveQuery(target,c),count:c.count,timeoutMs:c.timeoutMs,keepPartial:true});
+  const result=await searchX(liveQuery(target,c),c,{onPage:async p=>{report=makeReport(p);await saveReport(c,report);}});
   report=makeReport(result);
   await saveReport(c,report);
-  if(!result.exhausted){failed=true;console.warn('Incomplete pagination; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
   console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}

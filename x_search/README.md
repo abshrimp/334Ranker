@@ -173,6 +173,7 @@ CLI は UTF-8 の JSON 配列を出力します。各要素には以下の項目
   {
     "id_str": "1000000000000000001",
     "full_text": "334",
+    "retweeted": false,
     "conversation_id_str": "1000000000000000001",
     "display_text_range": [0, 3],
     "is_quote_status": false,

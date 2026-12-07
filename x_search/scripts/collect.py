@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--response-timeout', type=int, default=15000)
     parser.add_argument('--initial-wait', type=int, default=5000)
     parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--ranker', action='store_true', help='Emit NDJSON progress and final status for 334Ranker')
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format='%(levelname)s: %(message)s', stream=sys.stderr)
@@ -39,8 +40,17 @@ def main():
         from pathlib import Path
         if args.output != '-' and Path(args.output).resolve() == Path(args.session).resolve():
             raise CollectionError('出力先にセッションファイルを指定できません。')
-        tweets = asyncio.run(collect(config))
-        if args.output == '-':
+        if args.ranker and args.output != '-':
+            raise CollectionError('--ranker は標準出力専用です。')
+        pages, exhausted = 0, False
+        def progress(rows, count, complete):
+            nonlocal pages, exhausted
+            pages, exhausted = count, complete
+            print(json.dumps({'type': 'progress', 'tweets': rows, 'pages': count, 'exhausted': False}, ensure_ascii=False, allow_nan=False), flush=True)
+        tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None))
+        if args.ranker:
+            print(json.dumps({'type': 'final', 'tweets': tweets, 'pages': pages, 'exhausted': exhausted}, ensure_ascii=False, allow_nan=False), flush=True)
+        elif args.output == '-':
             print(json.dumps(tweets, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             atomic_json(args.output, tweets)

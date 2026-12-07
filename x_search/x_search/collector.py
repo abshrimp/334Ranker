@@ -5,7 +5,7 @@ from urllib.parse import quote, urlsplit
 from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 from .config import CollectorConfig
 from .errors import AccessError, CollectionError, ResponseError, SessionError, TransientError
-from .parser import parse_search_timeline, timeline_instructions
+from .parser import parse_search_timeline, timeline_instructions, pagination_status
 from .storage import load_session
 
 log = logging.getLogger(__name__)
@@ -35,18 +35,24 @@ def is_transient_browser_error(exc):
     ))
 
 
-async def _attempt(p, config, state):
+async def _attempt(p, config, state, on_progress=None):
     collected = {}
     pending = set()
     failures = []
     received = 0
+    exhausted = False
+    response_lock = asyncio.Lock()
     browser = None
     context = None
     page = None
     listening = False
 
     async def handle_response(resp):
-        nonlocal received
+        async with response_lock:
+            await process_response(resp)
+
+    async def process_response(resp):
+        nonlocal received, exhausted
         try:
             check_status(resp.status)
             try:
@@ -67,6 +73,11 @@ async def _attempt(p, config, state):
             for tweet in parse_search_timeline(data):
                 if tweet.get('id_str'):
                     collected[tweet['id_str']] = tweet
+            status = pagination_status(timeline_instructions(data))
+            if status is not None:
+                exhausted = status
+            if on_progress is not None:
+                on_progress(list(collected.values()), received, exhausted)
         except CollectionError as exc:
             failures.append(exc)
         except Exception:
@@ -106,6 +117,8 @@ async def _attempt(p, config, state):
         await page.wait_for_timeout(config.initial_wait_ms)
         check_failures()
         for i in range(config.max_scroll):
+            if exhausted:
+                break
             await page.mouse.wheel(0, config.scroll_px)
             await page.wait_for_timeout(config.scroll_wait_ms)
             check_failures()
@@ -144,13 +157,15 @@ async def _attempt(p, config, state):
                     log.warning('ブラウザリソースの終了処理に失敗しました。')
 
 
-async def collect(config: CollectorConfig) -> list[dict]:
+async def collect(config: CollectorConfig, on_progress=None) -> list[dict]:
     state = load_session(config.session_path)
     async with async_playwright() as p:
         delay = config.retry_base_sec
         for attempt in range(config.max_retries + 1):
             try:
-                return await _attempt(p, config, state)
+                if on_progress is not None:
+                    on_progress([], 0, False)
+                return await _attempt(p, config, state, on_progress)
             except TransientError as exc:
                 if attempt >= config.max_retries:
                     raise TransientError(f'{exc} リトライ上限に達しました。') from exc

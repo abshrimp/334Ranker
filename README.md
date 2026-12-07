@@ -69,15 +69,7 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 | Secret | 用途 |
 | --- | --- |
-| `X_SEARCH_OAUTH_CONSUMER_KEY` | 検索用 OAuth 1.0a Consumer Key（必須） |
-| `X_SEARCH_OAUTH_CONSUMER_SECRET` | 検索用 OAuth 1.0a Consumer Secret（必須） |
-| `X_SEARCH_OAUTH_TOKEN` | 検索用 Access Token（必須） |
-| `X_SEARCH_OAUTH_TOKEN_SECRET` | 検索用 Access Token Secret（必須） |
-| `X_SEARCH_TRUSTED_DEVICE_ID` | `Trusted-Device-Id`（任意） |
-| `X_SEARCH_CLIENT_UUID` | `X-Client-Uuid`（任意） |
-| `X_SEARCH_CLIENT_DEVICE_ID` | `X-Twitter-Client-Deviceid`（任意） |
-| `X_SEARCH_CLIENT_ADID` | `X-Twitter-Client-Adid`（任意） |
-| `X_SEARCH_LIMIT_AD_TRACKING` | `X-Twitter-Client-Limit-Ad-Tracking`（任意、`0` または `1`） |
+| `X_SEARCH_SESSION_JSON` | Playwright のログイン済み storage state JSON（検索時に必須） |
 | `BUFFER_API_KEY` | Buffer の個人 API キー（投稿時に必要） |
 | `RESULT_SERVER_URL` | 保存先 Worker の HTTPS URL（末尾の `/` は任意） |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
@@ -86,11 +78,7 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。同率1位が複数いる場合は全員を個別の引用投稿の対象とします。Buffer の Twitter `retweet` メタデータに元投稿 ID と `WINNER_TEXT` を指定し、優勝者ごとの予約（`winner_claims`）で重複を防止します。引用投稿は同じチャンネルで順次送信しますが、画像生成は並行で行います。最終画像投稿と結果サーバーへの保存は引用処理終了後に行い、全員の投稿状態を結果 JSON に記録します。旧方式の日付単位の優勝者予約が残っている日は重複防止のため新規引用を抑止します。PNG（5 MiB 以下）は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。アップロード応答が `ready` でなければ投稿しません。完了を確認できない場合は `review_required` と取得できた Buffer 投稿 ID を保存し、同じ投稿の作成を自動再試行しません。引用の入力形式は [TwitterPostMetadataInput](https://developers.buffer.com/types/TwitterPostMetadataInput.html) / [RetweetMetadataInput](https://developers.buffer.com/types/RetweetMetadataInput.html) に準拠しています。実際の投稿可否はアカウント状態や [API・投稿上限](https://developers.buffer.com/guides/api-limits.html) に依存します。
 
-検索は Android 版 GraphQL の `SearchTimelineQuery`（`api.x.com`）を使用します。Query ID と Features はコード内に固定しています。OAuth 1.0a（HMAC-SHA1）の署名・nonce・timestamp はリクエストごとに生成します。検索モードは `Latest` とし、Bottom カーソルでページネーションします。
-
-検索には利用が許可された OAuth 認証情報を使用してください。端末関連の Secrets は任意で、未設定または空の場合は対応するヘッダーを送信しません。Cookie は `lang=en` のみを送信します。認証情報や端末固有の値はリポジトリやログには含めないでください。
-
-Android 版の非公開 API は仕様変更やアクセス制限の影響を受けるため、利用が許可されていることを確認し、実環境で動作を検証してください。
+検索は Python / Playwright の [`x_search`](x_search/README.md) を使用し、X の検索ページの最新順タブから取得します。自分のアカウントでログイン済みの storage state を作成し、`gh secret set X_SEARCH_SESSION_JSON < x_session.json` で設定してください。セッションが失効した場合は再作成します。認証情報はコミット・公開しないでください。検索の終了が確認できない場合はランキングの公開投稿を行いません。
 
 ### 3. 動作確認
 
@@ -172,8 +160,8 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `SPECIAL_RESULT_MS` | `334` | 特別掲載の経過時間（ms） |
 | `SPECIAL_RANK` | `334` | 特別掲載の順位 |
 | `NEAR_RESULT_MS` | `10` | 近接記録の色分け閾値（ms、未満） |
-| `PAGE_COUNT` | `30` | 1ページの要求件数 |
-| `MAX_PAGES` | `30` | 最大検索ページ数 |
+| `X_SEARCH_MAX_SCROLL` | `30` | 最大スクロール回数 |
+| `X_SEARCH_SCROLL_WAIT_MS` | `2500` | スクロール後の待機時間（ms） |
 | `WINNER_TEXT` | `Today's winner` | 優勝者引用のコメント |
 | `TOP_TEXT` | `Today's top {top}` | 画像投稿文・画像タイトル（`{top}` は TOP_N） |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |
@@ -238,9 +226,14 @@ npx --yes wrangler@4 deploy
 
 ## 開発
 
-Node.js 22.13 以上が必要です。画像生成には macOS と Swift（AppKit / CoreText / ImageIO、Xcode または Command Line Tools）、フォントの導入スクリプトには Homebrew が必要です。PNG を直接生成し、Apple Color Emoji と Noto Sans JP 等のフォント（未導入時は代替フォント）を使います。長い名前は列幅で省略します。画像生成にブラウザは不要です。ローカルで任意のフォントファイルを使う場合は環境変数 `RANKING_FONT_PATH` を指定してください。これは Actions Variables には直接接続されていません。
+Node.js 22.13 以上、Python 3.10 以上、Playwright Chromium が必要です。画像生成には macOS と Swift（AppKit / CoreText / ImageIO、Xcode または Command Line Tools）、フォントの導入スクリプトには Homebrew が必要です。PNG を直接生成し、Apple Color Emoji と Noto Sans JP 等のフォント（未導入時は代替フォント）を使います。長い名前は列幅で省略します。画像生成にブラウザは不要です。ローカルで任意のフォントファイルを使う場合は環境変数 `RANKING_FONT_PATH` を指定してください。これは Actions Variables には直接接続されていません。
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ./x_search pytest
+python -m playwright install chromium
+python -m pytest x_search/tests
 bash scripts/setup-renderer.sh
 npm test
 ```
@@ -264,7 +257,8 @@ node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 
 | パス | 内容 |
 | --- | --- |
-| `src/` | 検索・集計・描画・投稿・転送 |
+| `src/` | 検索連携・集計・描画・投稿・転送 |
+| `x_search/` | Python / Playwright による検索モジュール |
 | `scripts/` | 実行用プログラム・画像生成・セットアップ・実行結果の要約 |
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |
