@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import sys
 from x_search import CollectorConfig, collect
 from x_search.errors import CollectionError
@@ -28,6 +29,10 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format='%(levelname)s: %(message)s', stream=sys.stderr)
+    def status(code, **fields):
+        if args.ranker:
+            print(json.dumps({'type': 'status', 'code': code, **fields}, allow_nan=False), flush=True)
+
     try:
         config = CollectorConfig(query=args.query, session_path=args.session,
             headless=args.headless, max_scroll=args.max_scroll, scroll_wait_ms=args.scroll_wait,
@@ -47,7 +52,8 @@ def main():
             nonlocal pages, exhausted
             pages, exhausted = count, complete
             print(json.dumps({'type': 'progress', 'tweets': rows, 'pages': count, 'exhausted': False}, ensure_ascii=False, allow_nan=False), flush=True)
-        tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None))
+        tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None,
+                                     on_status=status if args.ranker else None))
         if args.ranker:
             print(json.dumps({'type': 'final', 'tweets': tweets, 'pages': pages, 'exhausted': exhausted}, ensure_ascii=False, allow_nan=False), flush=True)
         elif args.output == '-':
@@ -62,10 +68,15 @@ def main():
         print('中断しました。', file=sys.stderr)
         return 130
     except CollectionError as exc:
+        match = re.match(r'^HTTP (\d{3}):', str(exc))
+        kind = {'SessionError': 'session-error', 'AccessError': 'access-error', 'TransientError': 'transient-error', 'ResponseError': 'response-error'}.get(type(exc).__name__, 'collection-error')
+        status(kind, **({'httpStatus': int(match.group(1))} if match else {}))
         print(f'エラー: {exc}', file=sys.stderr)
     except (OSError, ValueError):
+        status('output-error')
         print('エラー: ファイル出力または JSON 変換に失敗しました。', file=sys.stderr)
     except Exception:
+        status('unexpected-error')
         print('エラー: 予期しない処理エラーが発生しました。設定と依存関係を確認してください。', file=sys.stderr)
     return 1
 

@@ -35,7 +35,7 @@ def is_transient_browser_error(exc):
     ))
 
 
-async def _attempt(p, config, state, on_progress=None):
+async def _attempt(p, config, state, on_progress=None, on_status=None):
     collected = {}
     pending = set()
     failures = []
@@ -103,6 +103,8 @@ async def _attempt(p, config, state, on_progress=None):
             raise SessionError('ログインまたはアカウント確認画面に移動しました。手動で確認してください。')
 
     try:
+        if on_status is not None:
+            on_status('browser-start')
         browser = await p.chromium.launch(headless=config.headless, timeout=config.timeout_ms)
         context = await browser.new_context(storage_state=state, **config.extra_context_args)
         page = await context.new_page()
@@ -110,6 +112,8 @@ async def _attempt(p, config, state, on_progress=None):
         page.on('response', on_response)
         listening = True
         url = f'https://x.com/search?q={quote(config.query)}&src=typed_query&f=live'
+        if on_status is not None:
+            on_status('page-open')
         response = await page.goto(url, wait_until='domcontentloaded', timeout=config.timeout_ms)
         check_failures()
         if response:
@@ -123,6 +127,8 @@ async def _attempt(p, config, state, on_progress=None):
             await page.wait_for_timeout(config.scroll_wait_ms)
             check_failures()
             log.debug('スクロール %d/%d: %d 件', i + 1, config.max_scroll, len(collected))
+            if on_status is not None:
+                on_status('scroll', current=i + 1, total=config.max_scroll, count=len(collected))
         # Stop accepting responses, but finish every response already observed.
         page.remove_listener('response', on_response)
         listening = False
@@ -157,19 +163,25 @@ async def _attempt(p, config, state, on_progress=None):
                     log.warning('ブラウザリソースの終了処理に失敗しました。')
 
 
-async def collect(config: CollectorConfig, on_progress=None) -> list[dict]:
+async def collect(config: CollectorConfig, on_progress=None, on_status=None) -> list[dict]:
     state = load_session(config.session_path)
+    if on_status is not None:
+        on_status('session-validated')
     async with async_playwright() as p:
         delay = config.retry_base_sec
         for attempt in range(config.max_retries + 1):
             try:
                 if on_progress is not None:
                     on_progress([], 0, False)
-                return await _attempt(p, config, state, on_progress)
+                if on_status is not None:
+                    on_status('attempt', current=attempt + 1, total=config.max_retries + 1)
+                return await _attempt(p, config, state, on_progress, on_status)
             except TransientError as exc:
                 if attempt >= config.max_retries:
                     raise TransientError(f'{exc} リトライ上限に達しました。') from exc
                 pause = min(config.retry_max_sec, delay * random.uniform(1, 1.25))
                 log.warning('%s %.1f 秒後に再試行 (%d/%d)', exc, pause, attempt + 1, config.max_retries)
+                if on_status is not None:
+                    on_status('retry', seconds=round(pause, 1))
                 await asyncio.sleep(pause)
                 delay = min(config.retry_max_sec, delay * 2)

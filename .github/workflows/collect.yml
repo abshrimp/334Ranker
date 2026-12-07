@@ -82,10 +82,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout repository
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: Prepare renderer
@@ -93,18 +95,22 @@ jobs:
         timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
         shell: bash
         run: bash scripts/setup-renderer.sh
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         with:
           python-version: '3.12'
-      - name: Prepare x-search
+      - name: Install x-search dependencies
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
-        run: |
-          python -m pip install -e ./x_search pytest
-          python -m playwright install chromium
-          python -m pytest x_search/tests
-      - name: Test
-        run: npm test
+        run: python -m pip install -q -e ./x_search pytest
+      - name: Install Playwright Chromium
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        run: python -m playwright install chromium
+      - name: Test x-search (Python)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        run: python -m pytest -q x_search/tests
+      - name: Test 334Ranker (Node.js)
+        run: npm test -- --test-reporter=spec
       - name: Recover saved artifact (manual only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' }}
         uses: actions/download-artifact@v7
@@ -113,7 +119,7 @@ jobs:
           run-id: ${{ inputs.recovery_run_id }}
           github-token: ${{ github.token }}
           path: results/
-      - name: Search, publish and render
+      - name: Collect, rank, render and publish
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
         env:
@@ -128,11 +134,12 @@ jobs:
           export X_SEARCH_SESSION_PATH="$(mktemp "$RUNNER_TEMP/x-search-session.XXXXXX")"
           trap 'rm -f "$X_SEARCH_SESSION_PATH"' EXIT
           if [[ -z "$X_SEARCH_SESSION_JSON" ]]; then
-            echo "::error::X_SEARCH_SESSION_JSON is required"
+            echo "::error title=X search configuration::Missing required secret X_SEARCH_SESSION_JSON"
             exit 1
           fi
           printf '%s' "$X_SEARCH_SESSION_JSON" > "$X_SEARCH_SESSION_PATH"
           unset X_SEARCH_SESSION_JSON
+          echo "[setup] X search session file prepared (contents hidden)"
           export X_SEARCH_PYTHON=python
           node scripts/collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
@@ -193,4 +200,6 @@ jobs:
         run: |
           if command -v node >/dev/null; then
             node scripts/summary.mjs >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '## 334Ranker run\n\nNode.js setup did not finish. See the failed step.\n' >> "$GITHUB_STEP_SUMMARY"
           fi

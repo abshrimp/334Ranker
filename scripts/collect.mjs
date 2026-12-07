@@ -12,7 +12,10 @@ import {selectRun,isolateTest,publicationDateAllowed} from '../src/run-mode.mjs'
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
 isolateTest(c,mode,{initial:true});
-console.log(`Run mode: ${mode}; target date (${c.timezone}): ${day}${replay?' (no scheduled wait)':''}`);
+const localTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:c.timezone,dateStyle:'short',timeStyle:'long'}).format(ms);
+console.log('[run] Mode: '+mode+' | Date: '+day+' | Zone: '+c.timezone);
+console.log('[run] Window: '+localTime(target)+' through '+new Date(cutoff).toISOString()+' (UTC cutoff)');
+console.log('[run] Search: '+(replay?'immediate replay':localTime(scheduled))+' | Publication requested: '+(c.publish?'yes':'no'));
 const runId=process.env.GITHUB_RUN_ID?`${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT||'1'}`:randomUUID();
 const claimScope=process.env.GITHUB_RUN_ID?`github-${process.env.GITHUB_RUN_ID}`:`local-${runId}`;
 const runFields={runId,mode,...(mode==='test'?{claimScope,testPublishRequested:c.testPublish}: {})};
@@ -22,7 +25,7 @@ async function finishObservation(){
  if(!observation)return;
  const result=await observation;observation=null;
  publication.observation=result;
- console.log('Observation notification: '+result.state+(result.reason?' ('+result.reason+')':''));
+ console.log('[observation] '+result.state+(result.reason?' ('+result.reason+')':''));
 }
 try {
   let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
@@ -43,18 +46,25 @@ try {
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
   if(!replay&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
+  if(!replay&&Date.now()<scheduled)console.log('[wait] Waiting for scheduled search: '+localTime(scheduled));
   if(!replay)await waitUntil(scheduled);
   const searchStarted=Date.now();
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);
-  const result=await searchX(liveQuery(target,c),c,{onPage:async p=>{report=makeReport(p);await saveReport(c,report);}});
+  console.log('[search] Starting x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
+  const result=await searchX(liveQuery(target,c),c,{onPage:async p=>{
+    report=makeReport(p);await saveReport(c,report);
+    if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
+  }});
   report=makeReport(result);
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log(`${day}: ${report.participants} participants; ${result.pages} pages`);
+  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+((Date.now()-searchStarted)/1000).toFixed(1)+' s');
+  console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
 if(report){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
+console.log('[run] '+(failed?'FAILED':'FINISHED'));
 if(failed)process.exitCode=1;
