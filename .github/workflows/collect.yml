@@ -63,7 +63,7 @@ env:
   RETRY_MAX_DELAY_MS: ${{ vars.RETRY_MAX_DELAY_MS || '10000' }}
   RENDER_TIMEOUT_MS: ${{ vars.RENDER_TIMEOUT_MS || '120000' }}
   SETUP_ATTEMPTS: ${{ vars.SETUP_ATTEMPTS || '3' }}
-  RESULT_SERVER_URL: ${{ vars.RESULT_SERVER_URL }}
+  RESULT_SERVER_URL: ${{ secrets.RESULT_SERVER_URL }}
   WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
   BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
