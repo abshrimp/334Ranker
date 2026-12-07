@@ -1,9 +1,6 @@
-import {prepareTransactionId} from './src/transaction.mjs';
 import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
-import {SearchClient} from './src/search.mjs';
-import {credentialsFor} from './src/auth.mjs';
-import {discoverBrowserDefinition} from './src/definitions.mjs';
+import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-search.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
@@ -27,14 +24,10 @@ try {
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
-  const {definition,source,fallbackOperations}=await discoverBrowserDefinition(fetch,false,c);
-  const metadata={bundle:source.split('/').at(-1),fallbackOperations};
-  console.log(`Metadata bundle: ${metadata.bundle}; HAR fallback: ${fallbackOperations.join(', ')||'none'}`);
+  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android',fallbackOperations:[]};
   report.metadata=metadata;
   await saveReport(c,report);
-  await prepareTransactionId();
- console.log('Transaction generator initialized');
- const client=new SearchClient(definition,credentialsFor('search'));
+  const client=new AndroidSearchClient(androidCredentials());
   if(c.publish){
     try{
       publisher=new Publisher(c);
