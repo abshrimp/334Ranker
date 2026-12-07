@@ -1,73 +1,89 @@
 # SSH 検索
 
-GitHub Actions の macOS ランナーで集計・画像生成・投稿を実行し、検索だけ Linux VM に委譲するオプションです。既存の NDJSON を SSH でストリーミングするため、途中経過・検索開始時刻・完了判定は維持されます。VM に HTTP サーバーは不要です。接続失敗時はローカルにフォールバックしません。アクセス拒否・レート制限時の既存の停止条件も変更しません。
+Linux VM で検索し、macOS の GitHub Actions で集計・画像生成・投稿・保存を行います。HTTP サーバーは不要です。
 
-## VM
+## VM の準備
 
-取得専用の非特権ユーザーを推奨します。以下はそのユーザーで実行する例です。既存の環境で取得できている場合は、その Python 環境とセッションを使用できます。
+非特権ユーザーで実行します。Google Chrome、Python 3.10+、Xvfb、xauth を用意してください（Ubuntu の例）。
 
-    git clone https://github.com/abshrimp/334Ranker.git ~/334Ranker
-    cd ~/334Ranker
-    python3 -m venv .venv
-    .venv/bin/python -m pip install -e ./x_search pytest
-    .venv/bin/python -m patchright install chrome
+```bash
+sudo apt install -y python3-venv xvfb xauth
+git clone https://github.com/abshrimp/334Ranker.git ~/334Ranker
+cd ~/334Ranker/x_search
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[cdp]'
+```
 
-必要な OS 依存パッケージ・Chrome は VM に合わせて準備してください。既存の有効な検索セッションを安全に VM の ~/334Ranker/x_session.json に保存し、chmod 600 を実行します。必要なら x_search の README に従って手動ログインします。
+既存環境では clone・venv の作成を省略します。専用 Chrome プロファイルで手動ログインし、ブラウザを正常終了してください。詳細は [x_search README](../x_search/README.md#chrome-直接起動cdp) を参照してください。
 
-Mac で接続専用鍵を生成します。
+## SSH 鍵
 
-    ssh-keygen -t ed25519 -f ~/.ssh/334ranker_actions -N ''
+Mac などの管理端末で専用鍵を作成します。
 
-VM の ~/.ssh/authorized_keys に、生成した公開鍵を次の形式で追加します。パスは実際の絶対パスに置き換えます。公開鍵の末尾コメントは任意です。
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/334ranker_actions -N ''
+```
 
-    restrict,command="/home/ranker/334Ranker/.venv/bin/python /home/ranker/334Ranker/x_search/scripts/ssh_collect.py --session /home/ranker/334Ranker/x_session.json" ssh-ed25519 AAAA... 334ranker-actions
+VM の `~/.ssh/authorized_keys` に、固定コマンド付き公開鍵を追加します。以下はユーザー ubuntu の例です。パスと公開鍵は実環境に合わせてください。
 
-VM のコマンドは固定し、クライアントからパスや任意コマンドを指定できないようにしています。既定は headless です。既存の VM が仮想ディスプレイを必要とする場合は、管理者が固定コマンドを xvfb-run -a で起動し、末尾に --headed を追加できます。VM の時計を NTP で同期してください。VM 側のコードは Actions 側と互換なコミットに更新してください。専用鍵には一般のログイン鍵を使わないでください。SSH ポートへの接続には VM のネットワーク設定が必要です。
+```text
+restrict,command="/usr/bin/xvfb-run -a /home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --chrome-profile /home/ubuntu/.334ranker-chrome --headed" ssh-ed25519 AAAA... 334ranker-actions
+```
 
-## Optional: direct Google Chrome (CDP, without Playwright at runtime)
+専用鍵に任意コマンドの実行権限を付与しないでください。VM の SSH ポートへの接続を許可し、ホスト鍵は信頼済み接続を通じて検証します。非標準ポートの `known_hosts` は `[host]:port` 形式です。
 
-Use a dedicated existing Chrome profile that you signed into manually and are authorized to use. Do not use this backend to bypass account restrictions. On login failure, API error, challenge, or access denial it stops without retry or fallback. Close all Chrome windows using that profile before collecting.
+<details>
+<summary>旧セッション方式（Patchright）</summary>
 
-On the VM:
+[x_search README](../x_search/README.md#セッション方式patchright) に従いセッションを準備し、固定コマンドを以下に変更します。
 
-    cd ~/334Ranker/x_search
-    .venv/bin/python -m pip install 'websocket-client>=1.8,<2'
-    # Optional local smoke test (Xvfb installed, profile already signed in):
-    xvfb-run -a .venv/bin/python -m scripts.collect --chrome-profile "$HOME/.334ranker-chrome" --query '"334"' --max-scroll 0 --ranker
+```text
+restrict,command="/home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --session /home/ubuntu/334Ranker/x_search/x_session.json" ssh-ed25519 AAAA... 334ranker-actions
+```
 
-For SSH, replace only the fixed command of the existing dedicated key in authorized_keys (adjust paths to your VM):
+この方式は既定で headless です。画面表示が必要なら xvfb-run -a と --headed を追加します。速報検索には対応しません。
 
-    restrict,command="/usr/bin/xvfb-run -a /home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --chrome-profile /home/ubuntu/.334ranker-chrome --headed" ssh-ed25519 AAAA... 334ranker-actions
-
-No change to GitHub secrets or workflow variables is required. Chrome runs headed on Xvfb with a random loopback-only CDP port; do not expose the port. No session JSON is needed in this mode. The profile must not be in use by another browser. No screenshots, no automatic retries, and no Playwright/Patchright runtime calls in CDP mode. The existing local/SSH session-file backend remains available. Use the same profile only for the authorized account, and do not attempt collection while the account is restricted.
+</details>
 
 ## GitHub Actions
 
-Repository Settings > Secrets and variables > Actions:
+| 種別 | 名前 | 値 |
+| --- | --- | --- |
+| Variable | `X_SEARCH_BACKEND` | ssh |
+| Variable | `X_SEARCH_SSH_PORT` | 22（任意） |
+| Secret | `X_SEARCH_SSH_HOST` | VM の DNS 名 / IP |
+| Secret | `X_SEARCH_SSH_USER` | VM のユーザー |
+| Secret | `X_SEARCH_SSH_PRIVATE_KEY` | 専用秘密鍵 |
+| Secret | `X_SEARCH_SSH_KNOWN_HOSTS` | 検証済みホスト鍵 |
 
-| 種別 | 名前 | 内容 |
-|---|---|---|
-| Variable | X_SEARCH_BACKEND | ssh（設定前は local） |
-| Variable | X_SEARCH_SSH_PORT | 22（任意） |
-| Secret | X_SEARCH_SSH_HOST | VM の公開 DNS 名または IP |
-| Secret | X_SEARCH_SSH_USER | VM の専用ユーザー |
-| Secret | X_SEARCH_SSH_PRIVATE_KEY | 専用秘密鍵ファイルの内容 |
-| Secret | X_SEARCH_SSH_KNOWN_HOSTS | 独立した経路で検証済みの VM ホスト公開鍵（known_hosts 形式） |
+```bash
+gh secret set X_SEARCH_SSH_PRIVATE_KEY < ~/.ssh/334ranker_actions
+gh secret set X_SEARCH_SSH_KNOWN_HOSTS < /path/to/verified_known_hosts
+gh secret set X_SEARCH_SSH_HOST
+gh secret set X_SEARCH_SSH_USER
+gh variable set X_SEARCH_BACKEND --body ssh
+```
 
-ホスト鍵は VM の /etc/ssh/ssh_host_ed25519_key.pub と既存の信頼済み SSH 接続等で確認してください。非標準ポートでは known_hosts のホスト欄を [host]:port にします。未検証の ssh-keyscan 出力だけを信頼しないでください。
+`X_SEARCH_SESSION_JSON` は不要です。Buffer・Cloudflare の認証情報は Actions にのみ配置します。
 
-例（Mac の GitHub CLI、リポジトリルートから）:
+## 確認・運用
 
-    gh secret set X_SEARCH_SSH_PRIVATE_KEY < ~/.ssh/334ranker_actions
-    gh secret set X_SEARCH_SSH_KNOWN_HOSTS < /path/to/verified_known_hosts
-    gh secret set X_SEARCH_SSH_HOST
-    gh secret set X_SEARCH_SSH_USER
-    gh variable set X_SEARCH_BACKEND --body ssh
+VM での単体確認：
 
-SSH モードでは X_SEARCH_SESSION_JSON は不要です。VM に Buffer や D1 の認証情報を配置する必要もありません。既存の投稿関連の Secrets はそのまま維持してください。
+```bash
+cd ~/334Ranker/x_search
+xvfb-run -a .venv/bin/python -m scripts.collect \
+  --chrome-profile "$HOME/.334ranker-chrome" \
+  --query '"334"' --max-scroll 0 --ranker
+```
 
-## 確認
+Actions の Collect 334 を mode=test・`test_publish`=false・終了済みの対象日で実行し、検索ログと成果物を確認します。
 
-Collect 334 の workflow_dispatch で mode=test、test_publish=false、終了済みの対象日を指定します。ログに Backend: ssh、検索開始・進捗・完了が出ること、JSON/PNG の Artifact が生成されることを確認します。本番運用前に VM からの切断・失敗時に順位投稿が抑止されることも確認してください。
+- CDP は headed 固定、ループバック接続のみ。プロファイルを他の Chrome と共有しません。
+- Chrome 起動・接続障害は上限付きで再試行。認証失敗、アクセス制限、検索エラーでは停止します。ローカルへの自動切り替えはありません。
+- 速報・本検索は一度の SSH 接続と Chrome 起動で実行します。テストでは速報を省略します。
+- NTP の補正値を単調時計に反映します。外部 NTP が利用できない場合は VM の OS 同期状態を確認し、信頼できる時刻源がなければ停止します。
+- 同時実行をロックし、VM の処理時間は最大65分。SSH/CDP の診断 PNG はありません。
 
-SSH ではローカルのスクリーンショット Artifact を生成しません。VM は単一セッションの同時実行をロックし、リモートプロセスの最大実行時間を 65 分に制限します。接続断後に VM のプロセスが残る場合もタイムアウトで終了します。従来の方式へ戻すには X_SEARCH_BACKEND を local に戻します。
+Actions と VM のコードは互換性のあるバージョンに更新してください。ローカル方式に戻す場合は `X_SEARCH_BACKEND=local` と有効なセッション Secret が必要です。
+

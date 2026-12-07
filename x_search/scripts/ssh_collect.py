@@ -1,6 +1,7 @@
 """Restricted SSH forced command for the ranker NDJSON collector (Linux VM)."""
 import argparse
 import fcntl
+import json
 import math
 import os
 from pathlib import Path
@@ -9,6 +10,10 @@ import signal
 import subprocess
 import sys
 import time
+
+# The installed package may be unavailable when invoked as an absolute script.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from x_search.clock import calibrate, ClockUnavailable
 
 LIMITS = {
     '--max-scroll': (int, 0, 200),
@@ -19,6 +24,8 @@ LIMITS = {
     '--retry-base': (float, 0.001, 60),
     '--retry-max': (float, 0.001, 60),
     '--start-at-ms': (int, 0, 2**53 - 1),
+    '--early-at-ms': (int, 0, 2**53 - 1),
+    '--clock-max-error-ms': (int, 50, 10000),
 }
 
 def collector_args(command, now_ms):
@@ -39,16 +46,26 @@ def collector_args(command, now_ms):
             number = convert(value)
             if not math.isfinite(number) or not low <= number <= high:
                 raise ValueError('invalid value')
-            if flag == '--start-at-ms' and number > now_ms + 3600000:
+            if flag in ('--start-at-ms', '--early-at-ms') and now_ms is not None and number > now_ms + 3600000:
                 raise ValueError('start time too far in future')
         else:
             raise ValueError('unsupported option')
         options[flag] = value
-    if not ({'--query'} | (set(LIMITS) - {'--start-at-ms'})) <= options.keys():
+    if not ({'--query'} | (set(LIMITS) - {'--start-at-ms','--early-at-ms','--clock-max-error-ms'})) <= options.keys():
         raise ValueError('missing option')
+    if '--early-at-ms' in options and ('--start-at-ms' not in options or int(options['--early-at-ms']) >= int(options['--start-at-ms'])):
+        raise ValueError('invalid early schedule')
     if float(options['--retry-base']) > float(options['--retry-max']):
         raise ValueError('invalid retry range')
     return [f'{flag}={value}' for flag, value in options.items()]
+
+def verify_vm_clock(run=subprocess.run):
+    try:
+        result = run(['timedatectl','show','--property=NTPSynchronized','--value'], capture_output=True, text=True, timeout=5, check=False)
+        return result.returncode == 0 and result.stdout.strip() == 'yes'
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -59,7 +76,8 @@ def main():
     parser.add_argument('--headed', action='store_true', help='Use the VM display (or xvfb-run)')
     args = parser.parse_args()
     try:
-        forwarded = collector_args(os.environ.get('SSH_ORIGINAL_COMMAND', ''), int(time.time()*1000))
+        command = os.environ.get('SSH_ORIGINAL_COMMAND', '')
+        forwarded = collector_args(command, None)
         session = Path(args.chrome_profile or args.session).expanduser().resolve(strict=True)
         if args.chrome_profile:
             if not session.is_dir() or not args.headed:
@@ -69,6 +87,24 @@ def main():
     except (ValueError, OSError, OverflowError):
         print('Rejected collector request or invalid VM session', file=sys.stderr)
         return 2
+    child_env = os.environ.copy()
+    for name in ('RANKER_CLOCK_OFFSET_MS','RANKER_CLOCK_EPOCH_MS','RANKER_CLOCK_MONOTONIC_NS'):
+        child_env.pop(name,None)
+    if any(value.startswith('--start-at-ms=') for value in forwarded):
+        limit = next((int(value.split('=',1)[1]) for value in forwarded if value.startswith('--clock-max-error-ms=')),500)
+        synced = verify_vm_clock()
+        try:
+            clock = calibrate(limit, synced)
+            now = clock.now_ms()
+            forwarded = collector_args(command, now)
+        except (ClockUnavailable, ValueError, OSError):
+            print(json.dumps({'type':'status','code':'clock-error'}), flush=True)
+            return 4
+        child_env.update(clock.environment())
+        print(json.dumps({'type':'status','code':'clock-corrected' if abs(clock.offset_ms)>limit else 'clock-verified',
+                          'nowMs':now,'clockSource':clock.source,'offsetMs':round(clock.offset_ms,1),
+                          'uncertaintyMs':round(clock.uncertainty_ms,1) if clock.uncertainty_ms is not None else None,'ntpSynchronized':synced}), flush=True)
+    forwarded = [value for value in forwarded if not value.startswith('--clock-max-error-ms=')]
     root = Path(__file__).resolve().parents[1]
     os.umask(0o077)
     with open(session.with_name(session.name + '.lock'), 'a') as lock:
@@ -81,7 +117,7 @@ def main():
         cmd = [sys.executable, '-m', 'scripts.collect', '--ranker', *auth, *forwarded]
         if not args.headed:
             cmd.append('--headless')
-        child = subprocess.Popen(cmd, cwd=root, stdin=subprocess.DEVNULL, start_new_session=True)
+        child = subprocess.Popen(cmd, cwd=root, stdin=subprocess.DEVNULL, start_new_session=True, env=child_env)
         def interrupted(signum, frame):
             raise InterruptedError()
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

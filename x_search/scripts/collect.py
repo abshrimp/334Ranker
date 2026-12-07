@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--verbose', action='store_true')
     parser.add_argument('--screenshot-dir', help='Save redacted search-page diagnostic PNGs (optional)')
     parser.add_argument('--start-at-ms', type=int, help='Prepare login and wait until this UNIX timestamp (milliseconds) before searching')
+    parser.add_argument('--early-at-ms', type=int, help='Early first-page snapshot, direct CDP only')
     parser.add_argument('--ranker', action='store_true', help='Emit NDJSON progress and final status for 334Ranker')
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -42,7 +43,7 @@ def main():
             headless=args.headless, max_scroll=args.max_scroll, scroll_wait_ms=args.scroll_wait,
             scroll_px=args.scroll_px, max_retries=args.max_retries, retry_base_sec=args.retry_base,
             retry_max_sec=args.retry_max, timeout_ms=args.timeout,
-            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir)
+            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir, early_at_ms=args.early_at_ms)
     except ValueError as exc:
         parser.error(str(exc))
     try:
@@ -56,14 +57,19 @@ def main():
             nonlocal pages, exhausted
             pages, exhausted = count, complete
             print(json.dumps({'type': 'progress', 'tweets': rows, 'pages': count, 'exhausted': False}, ensure_ascii=False, allow_nan=False), flush=True)
+        def early_snapshot(rows):
+            if args.ranker:
+                print(json.dumps({'type':'early','tweets':rows,'pages':1}, ensure_ascii=False, allow_nan=False), flush=True)
         if args.chrome_profile:
             if args.screenshot_dir:
                 raise CollectionError('CDP backend does not support diagnostic screenshots.')
             from x_search.cdp_collector import collect_cdp
             tweets = collect_cdp(config, args.chrome_profile, args.chrome_binary,
                                  on_progress=progress if args.ranker else None,
-                                 on_status=status if args.ranker else None)
+                                 on_status=status if args.ranker else None, on_early=early_snapshot)
         else:
+            if args.early_at_ms is not None:
+                status('early-skipped', detail='unsupported-backend')
             tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None,
                                          on_status=status if args.ranker else None))
         if args.ranker:
@@ -82,7 +88,12 @@ def main():
     except CollectionError as exc:
         match = re.match(r'^HTTP (\d{3}):', str(exc))
         kind = {'SessionError': 'session-error', 'AccessError': 'access-error', 'ChallengeError': 'challenge-error', 'TransientError': 'transient-error', 'ResponseError': 'response-error'}.get(type(exc).__name__, 'collection-error')
-        status(kind, **({'httpStatus': int(match.group(1))} if match else {}))
+        detail = getattr(exc, 'detail', None)
+        if type(exc).__name__ == 'ChromeStartupError':
+            kind = 'startup-error'
+        elif detail == 'profile-in-use':
+            kind = 'profile-busy-error'
+        status(kind, **({'httpStatus': int(match.group(1))} if match else {}), **({'detail': detail} if detail else {}))
         print(f'エラー: {exc}', file=sys.stderr)
     except (OSError, ValueError):
         status('output-error')
