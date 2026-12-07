@@ -65,7 +65,7 @@ env:
   RESULT_SERVER_URL: ${{ secrets.RESULT_SERVER_URL }}
   WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
-  OBSERVATION_BEFORE_MINUTES: ${{ vars.OBSERVATION_BEFORE_MINUTES || '1' }}
+  OBSERVATION_BEFORE_MINUTES: ${{ vars.OBSERVATION_BEFORE_MINUTES || '2' }}
   OBSERVATION_TEXT: ${{ vars.OBSERVATION_TEXT || '334観測中 ({date})' }}
   ERROR_TEXT: ${{ vars.ERROR_TEXT || '本日の334集計結果を正常に投稿できませんでした。' }}
   BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}

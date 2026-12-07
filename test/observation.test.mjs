@@ -24,3 +24,5 @@ test('late claim prevents post; ambiguous post is not retried',async()=>{
  assert.deepEqual(await notifyObservation(c,report,target,{...deps,claimFn:async()=>true}),{state:'review_required',bufferId:'buf'});
  assert.equal(calls,1);
 });
+
+test('observation defaults to two minutes before target',()=>{assert.equal(settings({}).observationBeforeMinutes,2);});
