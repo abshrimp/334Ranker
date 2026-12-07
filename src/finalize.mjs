@@ -1,7 +1,7 @@
 import {localDay} from './timezone.mjs';
 import {publishWinners} from './winners.mjs';
 import {render} from './render.mjs';
-import {Publisher} from './publish.mjs';
+import {Publisher,publicationReason} from './publish.mjs';
 import {deliver} from './delivery.mjs';
 import {saveReport,publishOnce,canPublishTop} from './report.mjs';
 import {retry} from './retry.mjs';
@@ -17,7 +17,7 @@ export async function finalize(report,c,{publisher=null,publishWinnerPosts=false
   const winnerTask=publishWinnerPosts&&c.publish&&report.paginationExhausted===true&&report.ranking.some(r=>r.rank===1)&&publicationDateAllowed(c,report,today)
     ? (async()=>{
        try{publisher=publisher??await makePublisher();return await publishWinners(c,report,publisher,{claimFn,today});}
-       catch(e){report.publication.winner={...((typeof report.publication.winner==='object'&&report.publication.winner)||{}),state:'review_required',...(e.status?{httpStatus:e.status}:{})};console.error('Winner publication stopped');return false;}
+       catch(e){report.publication.winner={...((typeof report.publication.winner==='object'&&report.publication.winner)||{}),state:'review_required',stage:e.stage??'winner-setup',reason:publicationReason(e,c),...(e.status?{httpStatus:e.status}:{}),...(e.bufferId?{bufferId:e.bufferId}:{})};console.error('[publish] Winner publication stopped: '+report.publication.winner.reason);return false;}
       })() : Promise.resolve(true);
   // An in-progress checkpoint may be rendered and saved, never published as final.
   try {
