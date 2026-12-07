@@ -50,8 +50,6 @@ env:
   PAGE_COUNT: ${{ vars.PAGE_COUNT || '30' }}
   MAX_PAGES: ${{ vars.MAX_PAGES || '30' }}
   HTTP_TIMEOUT_MS: ${{ vars.HTTP_TIMEOUT_MS || '20000' }}
-  METADATA_TIMEOUT_MS: ${{ vars.METADATA_TIMEOUT_MS || '20000' }}
-  METADATA_ATTEMPTS: ${{ vars.METADATA_ATTEMPTS || '3' }}
   IMAGE_SCALE: ${{ vars.IMAGE_SCALE || '3' }}
   AVATAR_TIMEOUT_MS: ${{ vars.AVATAR_TIMEOUT_MS || '5000' }}
   ARTIFACT_RETENTION_DAYS: ${{ vars.ARTIFACT_RETENTION_DAYS || '30' }}
@@ -95,8 +93,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install Node dependencies
-        run: npm ci
       - name: Test
         run: npm test
       - name: Prepare renderer

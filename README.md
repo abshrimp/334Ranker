@@ -88,11 +88,11 @@ Secret の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。
 
 投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
 
-検索は Android 版 GraphQL の `SearchTimelineQuery`（`api.x.com`）を使用します。Query ID と Features はコード内に固定し、Web 版のメタデータ取得や Transaction ID の生成は行いません。OAuth 1.0a（HMAC-SHA1）の署名・nonce・timestamp はリクエストごとに生成します。検索モードは `Latest` とし、Bottom カーソルでページネーションします。
+検索は Android 版 GraphQL の `SearchTimelineQuery`（`api.x.com`）を使用します。Query ID と Features はコード内に固定しています。OAuth 1.0a（HMAC-SHA1）の署名・nonce・timestamp はリクエストごとに生成します。検索モードは `Latest` とし、Bottom カーソルでページネーションします。
 
-検索には利用が許可された OAuth 認証情報を使用してください。端末関連の Secrets は任意で、未設定または空の場合は対応するヘッダーを送信しません。Cookie は `lang=en` のみを送信し、`__cf_bm` は使用しません。認証情報や端末固有の値はリポジトリやログには含めないでください。
+検索には利用が許可された OAuth 認証情報を使用してください。端末関連の Secrets は任意で、未設定または空の場合は対応するヘッダーを送信しません。Cookie は `lang=en` のみを送信します。認証情報や端末固有の値はリポジトリやログには含めないでください。
 
-旧 Web 検索用の `X_WEB_BEARER`、`X_SEARCH_AUTH_TOKEN`、`X_SEARCH_CSRF_TOKEN` および旧共通セッション用の `X_AUTH_TOKEN`、`X_CSRF_TOKEN` は通常の集計・復旧では不要です。`X_SEARCH_COOKIE` も使用しません。Android 版の非公開 API は仕様変更やアクセス制限の影響を受けるため、利用が許可されていることを確認し、実環境で動作を検証してください。
+Android 版の非公開 API は仕様変更やアクセス制限の影響を受けるため、利用が許可されていることを確認し、実環境で動作を検証してください。
 
 ### 3. 動作確認
 
@@ -207,7 +207,6 @@ Worker の更新は `worker/` でマイグレーションを適用してから�
 Node.js 22.13 以上、Python、Playwright、Chrome が必要です。
 
 ```bash
-npm ci
 npm test
 python3 -m pip install -r requirements-render.txt
 ```
@@ -226,7 +225,7 @@ node finalize.mjs results/YYYY-MM-DD.json
 | パス | 内容 |
 | --- | --- |
 | `src/` | 検索・集計・描画・投稿・転送 |
-| `scripts/` | メタデータ取得・画像生成 |
+| `scripts/` | 画像生成・セットアップ・実行結果の要約 |
 | `templates/` | ランキング画像のスタイル |
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |

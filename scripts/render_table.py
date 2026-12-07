@@ -18,7 +18,6 @@ def main():
     parser.add_argument('--scale', type=int, default=3)
     parser.add_argument('--font', type=Path)
     parser.add_argument('--require-apple-emoji', action='store_true')
-    parser.add_argument('--html2canvas', type=Path)
     args = parser.parse_args()
     if args.require_apple_emoji and sys.platform != 'darwin':
         raise RuntimeError('Apple Color Emoji requires macOS')
@@ -89,20 +88,12 @@ def main():
                 raise RuntimeError(f'Unexpected table dimensions: {box}')
             # Expand the viewport rather than clipping long names or extra tied rows.
             page.set_viewport_size({'width': 800, 'height': max(1000, math.ceil(box['y'] + box['height'] + 16))})
-            if args.html2canvas:
-                page.add_script_tag(path=str(args.html2canvas.resolve()))
-                result = page.evaluate('''async scale => {
-                    const canvas = await html2canvas(document.querySelector('#table'), {scale});
-                    return canvas.toDataURL('image/png').split(',')[1];
-                }''', args.scale)
-                args.png.write_bytes(base64.b64decode(result))
-            else:
-                table.screenshot(path=str(args.png), scale='device', animations='disabled')
+            table.screenshot(path=str(args.png), scale='device', animations='disabled')
             with args.png.open('rb') as f:
                 f.seek(16)
                 width, height = struct.unpack('>II', f.read(8))
             print(json.dumps({'table_css_px': box, 'png_px': [width, height],
-                              'renderer': 'html2canvas' if args.html2canvas else 'chromium',
+                              'renderer': 'chromium',
                               'original_font_supplied': bool(args.font)}, ensure_ascii=False))
         finally:
             browser.close()

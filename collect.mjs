@@ -24,7 +24,7 @@ try {
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
-  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android',fallbackOperations:[]};
+  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android'};
   report.metadata=metadata;
   await saveReport(c,report);
   const client=new AndroidSearchClient(androidCredentials());

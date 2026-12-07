@@ -23,7 +23,6 @@ export async function render(report,c,{avatars=true}={}){
  const args=[pythonRenderer,html,png,'--chromium',c.chromium,'--scale',String(c.scale)];
  if(process.env.REQUIRE_APPLE_EMOJI==='true')args.push('--require-apple-emoji');
  if(process.env.RANKING_FONT_PATH)args.push('--font',process.env.RANKING_FONT_PATH);
- if(process.env.HTML2CANVAS_PATH)args.push('--html2canvas',process.env.HTML2CANVAS_PATH);
  await fs.rm(png,{force:true});
  await exec(process.env.PYTHON_PATH||'python3',args,{timeout:c.renderTimeoutMs??120000,maxBuffer:1000000});
  const data=await fs.readFile(png);
