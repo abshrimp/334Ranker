@@ -13,6 +13,8 @@ def main():
     parser = argparse.ArgumentParser(description='X search timeline collector')
     parser.add_argument('--query', required=True)
     parser.add_argument('--session', default='x_session.json')
+    parser.add_argument('--chrome-profile', help='Existing, manually signed-in dedicated Chrome profile; direct CDP backend')
+    parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--max-scroll', type=int, default=10)
     parser.add_argument('--scroll-wait', type=int, default=2500)
@@ -54,8 +56,16 @@ def main():
             nonlocal pages, exhausted
             pages, exhausted = count, complete
             print(json.dumps({'type': 'progress', 'tweets': rows, 'pages': count, 'exhausted': False}, ensure_ascii=False, allow_nan=False), flush=True)
-        tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None,
-                                     on_status=status if args.ranker else None))
+        if args.chrome_profile:
+            if args.screenshot_dir:
+                raise CollectionError('CDP backend does not support diagnostic screenshots.')
+            from x_search.cdp_collector import collect_cdp
+            tweets = collect_cdp(config, args.chrome_profile, args.chrome_binary,
+                                 on_progress=progress if args.ranker else None,
+                                 on_status=status if args.ranker else None)
+        else:
+            tweets = asyncio.run(collect(config, on_progress=progress if args.ranker else None,
+                                         on_status=status if args.ranker else None))
         if args.ranker:
             print(json.dumps({'type': 'final', 'tweets': tweets, 'pages': pages, 'exhausted': exhausted}, ensure_ascii=False, allow_nan=False), flush=True)
         elif args.output == '-':
