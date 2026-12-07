@@ -17,9 +17,9 @@ test('only confirmed final results permit publication',()=>{
  assert.equal(decodeSearchEvent({...event,type:'final',exhausted:false}).exhausted,false);
  assert.equal(decodeSearchEvent({...event,type:'final',pages:0}).exhausted,false);
 });
-function mockProcess(events,code){
+function mockProcess(events,code,headless=true){
  return (command,args,opts)=>{
-  assert.equal(command,'python3');assert.ok(args.includes('--ranker'));assert.ok(args.includes('--headless'));assert.ok(args.includes('query'));
+  assert.equal(command,'python3');assert.ok(args.includes('--ranker'));assert.equal(args.includes('--headless'),headless);assert.ok(args.includes('query'));
   const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{};
   queueMicrotask(()=>{child.stdout.end(events.map(e=>JSON.stringify(e)).join('\n')+'\n');child.stderr.end();child.emit('close',code,null);});
   return child;
@@ -56,4 +56,17 @@ test('scheduled search forwards start time and safely exposes navigation timesta
  assert.equal(result.exhausted,true);
  assert.equal(settings({}).prepareBeforeSeconds,120);
  assert.equal(settings({X_SEARCH_PREPARE_BEFORE_SECONDS:'0'}).prepareBeforeSeconds,0);
+});
+
+test('headed diagnostic run omits headless and forwards screenshot folder',async()=>{
+ const mock=mockProcess([{type:'status',code:'http-response',source:'navigation',httpStatus:403},{type:'status',code:'screenshot-saved'},{type:'status',code:'access-error',httpStatus:403}],1,false);
+ const seen=[];
+ const result=await searchX('query',settings({}),{headless:false,screenshotDir:'/tmp/diagnostics',env:{},onStatus:m=>seen.push(m),spawnProcess:(cmd,args,opts)=>{
+  assert.equal(args[args.indexOf('--screenshot-dir')+1],'/tmp/diagnostics');
+  return mock(cmd,args,opts);
+ }});
+ assert.equal(result.exhausted,false);
+ assert.equal(result.diagnostic.httpStatus,403);
+ assert.ok(seen.includes('Page navigation HTTP 403'));
+ assert.ok(seen.includes('Diagnostic screenshot saved'));
 });

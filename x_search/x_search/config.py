@@ -17,6 +17,7 @@ class CollectorConfig:
     retry_max_sec: float = 15.0
     response_timeout_ms: int = 15000
     start_at_ms: int | None = None
+    screenshot_dir: str | None = None
 
     def __post_init__(self):
         import math

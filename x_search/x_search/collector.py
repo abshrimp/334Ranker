@@ -2,6 +2,8 @@ import asyncio
 import logging
 import random
 import time
+from pathlib import Path
+from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 from .config import CollectorConfig
@@ -73,6 +75,37 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('待機中にログイン状態が失効しました。')
 
 
+async def capture_search_page(page, directory, name, on_status=None):
+    if not directory or page is None:
+        return
+    try:
+        url = urlsplit(page.url)
+        # Do not capture login, account verification, DMs or any other pages.
+        if url.hostname != 'x.com' or url.path.rstrip('/') != '/search':
+            if on_status is not None:
+                on_status('screenshot-skipped')
+            return
+        dest = Path(directory)
+        dest.mkdir(parents=True, exist_ok=True)
+        # Mask account/sidebar, message drawer, all tweet content and input fields.
+        # Keep the search layout and error messages visible.
+        masks = [page.locator(selector) for selector in (
+            'header', '[data-testid="sidebarColumn"]', '[data-testid="DMDrawer"]',
+            'article', '[data-testid="cellInnerDiv"]:has([data-testid="tweet"])',
+            'input', 'textarea', '[contenteditable="true"]', '[role="dialog"]',
+            '[data-testid="SideNav_AccountSwitcher_Button"]',
+            '[data-testid="UserCell"]', '[data-testid="toast"]',
+        )]
+        await page.screenshot(path=str(dest / (name + '.png')), mask=masks,
+                              mask_color='#777777', timeout=5000, animations='disabled')
+        if on_status is not None:
+            on_status('screenshot-saved')
+    except Exception:
+        # Diagnostic capture must not change the search outcome.
+        if on_status is not None:
+            on_status('screenshot-skipped')
+
+
 async def _attempt(p, config, state, on_progress=None, on_status=None):
     collected = {}
     pending = set()
@@ -84,6 +117,11 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     context = None
     page = None
     listening = False
+    capture_prefix = f'{time.time_ns()}-{uuid4().hex[:8]}' if config.screenshot_dir else None
+
+    async def capture(stage):
+        if capture_prefix is not None:
+            await capture_search_page(page, config.screenshot_dir, f'{capture_prefix}-{stage}', on_status)
 
     async def handle_response(resp):
         async with response_lock:
@@ -124,6 +162,8 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     def on_response(resp):
         url = urlsplit(resp.url)
         if url.hostname == 'x.com' and config.endpoint_keyword in url.path:
+            if on_status is not None:
+                on_status('http-response', source='search-timeline', httpStatus=resp.status)
             try:
                 check_status(resp.status)
             except CollectionError as exc:
@@ -155,16 +195,21 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         if on_status is not None:
             on_status('page-open', startedAtMs=time.time_ns() // 1_000_000)
         response = await page.goto(url, wait_until='domcontentloaded', timeout=config.timeout_ms)
+        if response and on_status is not None:
+            on_status('http-response', source='navigation', httpStatus=response.status)
+        await capture('01-navigation')
         check_failures()
         if response:
             check_status(response.status)
         await page.wait_for_timeout(config.initial_wait_ms)
+        await capture('02-initial')
         check_failures()
         for i in range(config.max_scroll):
             if exhausted:
                 break
             await page.mouse.wheel(0, config.scroll_px)
             await page.wait_for_timeout(config.scroll_wait_ms)
+            await capture(f'03-scroll-{i + 1:03d}')
             check_failures()
             log.debug('スクロール %d/%d: %d 件', i + 1, config.max_scroll, len(collected))
             if on_status is not None:
@@ -177,8 +222,13 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         check_failures()
         if not received:
             raise TransientError('SearchTimeline の正常な応答を受信できませんでした。')
+        await capture('04-finished')
         return list(collected.values())
+    except CollectionError:
+        await capture('05-error')
+        raise
     except PlaywrightError as exc:
+        await capture('05-error')
         if page is not None:
             check_failures()
         if is_transient_browser_error(exc):

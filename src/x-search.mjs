@@ -17,8 +17,12 @@ export function decodeSearchEvent(event){
 }
 export function searchStatus(event){
  const number=(n)=>Number.isSafeInteger(n)&&n>=0;
- const labels={'session-validated':'Session validated','browser-start':'Launching Chromium','login-check':'Checking signed-in X home page','browser-ready':'Browser ready; signed-in page confirmed','waiting-for-start':'Waiting for scheduled search','page-open':'Opening X Latest search','session-error':'Session invalid or login required','access-error':'Access denied or rate limited; no retry','transient-error':'Temporary failure; retry limit reached','response-error':'Unexpected search response','collection-error':'Browser or collection failure','output-error':'Output failure','unexpected-error':'Unexpected collector failure'};
+ const labels={'session-validated':'Session validated','browser-start':'Launching Chromium','login-check':'Checking signed-in X home page','browser-ready':'Browser ready; signed-in page confirmed','screenshot-saved':'Diagnostic screenshot saved','screenshot-skipped':'Diagnostic screenshot skipped or unavailable','waiting-for-start':'Waiting for scheduled search','page-open':'Opening X Latest search','session-error':'Session invalid or login required','access-error':'Access denied or rate limited; no retry','transient-error':'Temporary failure; retry limit reached','response-error':'Unexpected search response','collection-error':'Browser or collection failure','output-error':'Output failure','unexpected-error':'Unexpected collector failure'};
  const code=event.code;
+ if(code==='http-response'){
+  if(!['navigation','search-timeline'].includes(event.source)||!number(event.httpStatus)||event.httpStatus<100||event.httpStatus>599)throw Error('Invalid HTTP response status');
+  return {message:(event.source==='navigation'?'Page navigation':'SearchTimeline')+' HTTP '+event.httpStatus,code};
+ }
  if(code==='attempt'||code==='scroll'){
   if(!number(event.current)||!number(event.total)||event.current>event.total||(code==='scroll'&&!number(event.count)))throw Error('Invalid search status');
   return {message:(code==='attempt'?'Attempt ':'Scroll ')+event.current+'/'+event.total+(code==='scroll'?' | Collected: '+event.count:''),code};
@@ -31,11 +35,13 @@ export function searchStatus(event){
  const httpStatus=number(event.httpStatus)&&event.httpStatus>=400&&event.httpStatus<=599?event.httpStatus:null;
  return {message:labels[code]+(httpStatus?' (HTTP '+httpStatus+')':''),code,...(httpStatus?{httpStatus}:{}),...(code==='page-open'&&number(event.startedAtMs)&&event.startedAtMs<=8640000000000000?{startedAtMs:event.startedAtMs}:{})};
 }
-export async function searchX(query,c,{onPage,onStatus=message=>console.log('[search] '+message),startAtMs=null,env=process.env,spawnProcess=spawn}={}){
+export async function searchX(query,c,{onPage,onStatus=message=>console.log('[search] '+message),startAtMs=null,headless=true,screenshotDir=null,env=process.env,spawnProcess=spawn}={}){
  const session=resolve(env.X_SEARCH_SESSION_PATH||'x_session.json');
  const retryMax=c.retryMaxDelayMs/1000;
  const retryBase=Math.min(retryMax,Math.max(0.001,c.retryBaseMs/1000));
- const args=['-m','scripts.collect','--ranker','--headless','--query',query,'--session',session,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ const args=['-m','scripts.collect','--ranker','--query',query,'--session',session,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ if(headless)args.push('--headless');
+ if(screenshotDir)args.push('--screenshot-dir',resolve(screenshotDir));
  if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');args.push('--start-at-ms',String(startAtMs));}
  const child=spawnProcess(env.X_SEARCH_PYTHON||'python3',args,{cwd:fileURLToPath(new URL('../x_search/',import.meta.url)),stdio:['ignore','pipe','pipe'],env});
  // Collector stderr is not copied into public logs; it may contain browser details.

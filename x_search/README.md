@@ -109,6 +109,7 @@ python -m scripts.collect \
 | `--response-timeout` | 検索レスポンスの JSON 読み込みタイムアウト（ms） | `15000` |
 | `--initial-wait` | 初回ページ読み込み後の待機（ms） | `5000` |
 | `--verbose` | スクロール進捗などのデバッグログを stderr に表示 | 未指定時は無効 |
+| `--screenshot-dir` | 検索画面の診断 PNG 保存先（個人情報の一部をマスク） | 未指定時は保存なし |
 | `--start-at-ms` | UNIX ミリ秒で検索開始時刻を指定。ホーム画面でログインを確認して待機 | 未指定時は即時検索 |
 | `--ranker` | 334Ranker 連携用の NDJSON を標準出力に出力 | 未指定時は無効 |
 

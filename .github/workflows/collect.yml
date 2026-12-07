@@ -142,7 +142,19 @@ jobs:
           unset X_SEARCH_SESSION_JSON
           echo "[setup] X search session file prepared (contents hidden)"
           export X_SEARCH_PYTHON=python
+          if [[ "$RUN_MODE" == "test" ]]; then
+            export X_SEARCH_SCREENSHOT_DIR="$RUNNER_TEMP/x-search-screenshots"
+          fi
           node scripts/collect.mjs "$TARGET_DAY"
+      - name: Save X search screenshots (test)
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.recovery_run_id == '' }}
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: x-search-screenshots-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/x-search-screenshots/*.png
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Locate checkpoint
         id: report
         if: ${{ !cancelled() }}

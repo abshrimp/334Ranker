@@ -56,7 +56,10 @@ try {
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
   console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
-  const result=await searchX(liveQuery(target,c),c,{startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
+  const headedTest=mode==='test'&&process.env.GITHUB_ACTIONS==='true';
+  const screenshotDir=headedTest?process.env.X_SEARCH_SCREENSHOT_DIR:null;
+  console.log('[search] Browser mode: '+(headedTest?'headed':'headless')+' | Screenshots: '+(screenshotDir?'enabled':'disabled'));
+  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));
     if(status.code==='page-open'){
