@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {requestPacket,parseNtp,verifyClock} from '../src/clock.mjs';
+import {requestPacket,parseNtp,verifyClock,anchoredClock} from '../src/clock.mjs';
 const t=Date.parse('2026-12-08T00:00:00Z');
 test('NTP offset and round trip use four timestamps and verify originate field',()=>{
  const req=requestPacket(t),reply=Buffer.alloc(48);
@@ -11,10 +11,22 @@ test('NTP offset and round trip use four timestamps and verify originate field',
  assert.ok(Math.abs(s.offsetMs-100)<0.01);assert.ok(Math.abs(s.delayMs-20)<0.01);
  reply[24]^=1;assert.throws(()=>parseNtp(reply,req,t,t+30),/Invalid NTP/);
 });
-test('clock check tolerates unavailable servers but fails closed when no source is valid or clock is off',async()=>{
+test('clock corrects a large offset instead of stopping',async()=>{
  const log=()=>{};
- const sample=async host=>{if(host==='time.apple.com')return {host,offsetMs:20,delayMs:20,uncertaintyMs:12};throw Error('timeout');};
- assert.equal((await verifyClock({clockMaxErrorMs:500},{sample,log})).sources.length,1);
- await assert.rejects(verifyClock({clockMaxErrorMs:500},{sample:async host=>({host,offsetMs:490,delayMs:20,uncertaintyMs:15}),log}),/exceeds/);
- await assert.rejects(verifyClock({clockMaxErrorMs:500},{sample:async()=>{throw Error('timeout')},log}),/no valid NTP/);
+ const sample=async host=>({host,offsetMs:3000,delayMs:20,uncertaintyMs:15});
+ const result=await verifyClock({clockMaxErrorMs:500},{sample,log});
+ assert.equal(result.state,'corrected');assert.equal(result.offsetMs,3000);
+});
+test('runner falls back to HTTPS then defers to VM if unavailable',async()=>{
+ const log=()=>{},sample=async()=>{throw Error('timeout');};
+ const result=await verifyClock({clockMaxErrorMs:500},{sample,https:async host=>({host,offsetMs:3000,delayMs:50,uncertaintyMs:525}),log});
+ assert.equal(result.state,'coarse');assert.equal(result.offsetMs,3000);
+ const failed=await verifyClock({clockMaxErrorMs:500},{sample,https:sample,log});
+ assert.equal(failed.state,'unverified');
+});
+test('corrected clock advances using monotonic time',()=>{
+ let mono=100;
+ const now=anchoredClock(10000,{monotonic:()=>mono});
+ mono=350;
+ assert.equal(now(),10250);
 });

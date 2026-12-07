@@ -22,7 +22,7 @@ VM の ~/.ssh/authorized_keys に、生成した公開鍵を次の形式で追�
 
     restrict,command="/home/ranker/334Ranker/.venv/bin/python /home/ranker/334Ranker/x_search/scripts/ssh_collect.py --session /home/ranker/334Ranker/x_session.json" ssh-ed25519 AAAA... 334ranker-actions
 
-VM のコマンドは固定し、クライアントからパスや任意コマンドを指定できないようにしています。既定は headless です。既存の VM が仮想ディスプレイを必要とする場合は、管理者が固定コマンドを xvfb-run -a で起動し、末尾に --headed を追加できます。VM の時計を NTP で同期してください。定時取得の直前に timedatectl の NTPSynchronized を検証し、yes でなければ停止します。Actions の時計は外部 NTP と比較します（UDP 123 が必要）。VM 側のコードは Actions 側と互換なコミットに更新してください。専用鍵には一般のログイン鍵を使わないでください。SSH ポートへの接続には VM のネットワーク設定が必要です。
+VM のコマンドは固定し、クライアントからパスや任意コマンドを指定できないようにしています。既定は headless です。既存の VM が仮想ディスプレイを必要とする場合は、管理者が固定コマンドを xvfb-run -a で起動し、末尾に --headed を追加できます。VM の時計を NTP で同期してください。定時取得前に外部 NTP で UTC を校正し、単調時計に反映します。外部 NTP に到達できない場合は timedatectl の NTPSynchronized が yes の場合のみ OS 時刻を使用します。Actions は NTP が使えない場合に HTTPS Date を補助に用い、利用できなければ VM に時刻管理を委ねます。OS の時計を書き換える権限は不要です。VM 側のコードは Actions 側と互換なコミットに更新してください。専用鍵には一般のログイン鍵を使わないでください。SSH ポートへの接続には VM のネットワーク設定が必要です。
 
 ## Optional: direct Google Chrome (CDP, without Playwright at runtime)
 

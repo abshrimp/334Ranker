@@ -15,6 +15,7 @@ import time
 from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
+from .clock import now_ms
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
@@ -225,13 +226,13 @@ def signed_in(cdp):
     return result.get('result', {}).get('value') is True
 
 def wait_until(events, at_ms):
-    while at_ms is not None and at_ms > time.time_ns()//1000000:
-        events.pump(min(0.25, max(0, (at_ms-time.time_ns()//1000000)/1000)))
+    while at_ms is not None and at_ms > now_ms():
+        events.pump(min(0.25, max(0, (at_ms-now_ms())/1000)))
 
 
 def start_search(cdp, events, config, status, code):
     events.searching = True
-    status(code, startedAtMs=time.time_ns()//1000000)
+    status(code, startedAtMs=now_ms())
     events.loader = navigate(cdp, 'https://x.com/search?q='+quote(config.query)+'&src=typed_query&f=live')
     if not events.loader:
         raise ResponseError('Search navigation did not return a document loader')
@@ -253,7 +254,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             raise SessionError('Signed-in home page not confirmed; log in manually')
     status('browser-ready')
     if config.early_at_ms is not None:
-        if time.time_ns()//1000000 > config.early_at_ms:
+        if now_ms() > config.early_at_ms:
             status('early-skipped', detail='late-start')
         else:
             status('waiting-for-start')
@@ -264,7 +265,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             start_search(cdp, events, config, status, 'early-page-open')
             # Bound the snapshot to the first complete response and leave time for final navigation.
             end = min(time.monotonic()+config.response_timeout_ms/1000,
-                      time.monotonic()+max(0,(config.start_at_ms-time.time_ns()//1000000-1000)/1000))
+                      time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000))
             while not events.pages and time.monotonic()<end:
                 events.pump(min(0.25,max(0,end-time.monotonic())))
             if not events.pages:
@@ -272,7 +273,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             if on_early:
                 on_early(list(events.rows.values()))
     # Even if startup missed the early slot, never start final search before its scheduled time.
-    if config.start_at_ms and config.start_at_ms > time.time_ns()//1000000:
+    if config.start_at_ms and config.start_at_ms > now_ms():
         status('waiting-for-start')
         wait_until(events, config.start_at_ms)
     events.pump(0)

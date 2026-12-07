@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
+from .clock import now_ms
 from .config import CollectorConfig
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
@@ -56,7 +57,7 @@ def is_transient_browser_error(exc):
 
 
 async def wait_for_start(start_at_ms, *, now=None, sleep=None):
-    now = now or (lambda: time.time_ns() // 1_000_000)
+    now = now or (lambda: now_ms())
     sleep = sleep or asyncio.sleep
     while True:
         remaining = start_at_ms - now()
@@ -86,7 +87,7 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('ログインまたはアカウント確認画面に移動しました。')
     if on_status is not None:
         on_status('browser-ready')
-    if config.start_at_ms > time.time_ns() // 1_000_000:
+    if config.start_at_ms > now_ms():
         if on_status is not None:
             on_status('waiting-for-start')
         await wait_for_start(config.start_at_ms)
@@ -242,7 +243,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         listening = True
         url = f'https://x.com/search?q={quote(config.query)}&src=typed_query&f=live'
         if on_status is not None:
-            on_status('page-open', startedAtMs=time.time_ns() // 1_000_000)
+            on_status('page-open', startedAtMs=now_ms())
         response = await page.goto(url, wait_until='domcontentloaded', timeout=config.timeout_ms)
         if response and on_status is not None:
             on_status('http-response', source='navigation', httpStatus=response.status)

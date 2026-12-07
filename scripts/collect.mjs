@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {verifyClock} from '../src/clock.mjs';
+import {verifyClock,anchoredClock} from '../src/clock.mjs';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
@@ -13,7 +13,11 @@ import {finalize} from '../src/finalize.mjs';
 import {selectRun,isolateTest,publicationDateAllowed} from '../src/run-mode.mjs';
 
 const c=settings(), args=process.argv.slice(2);
-const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);
+const backend=searchBackend();
+const isTest=args.includes('--test')||process.env.RUN_MODE==='test';
+let calibration=isTest?{state:'skipped'}:await verifyClock(c);
+let now=Number.isFinite(calibration.offsetMs)?anchoredClock(Date.now()+calibration.offsetMs):Date.now;
+const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args,process.env,now());
 isolateTest(c,mode,{initial:true});
 const localTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:c.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'}).format(ms);
 console.log('[run] Mode: '+mode+' | Date: '+day+' | Zone: '+c.timezone);
@@ -31,16 +35,14 @@ async function finishObservation(){
  console.log('[observation] '+result.state+(result.reason?' ('+result.reason+')':''));
 }
 try {
-  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(Date.now(),c.timezone))?'not current target-zone day':null;
+  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
   const metadata={operation:'SearchTimeline',source:'x-search'};
   report.metadata=metadata;
   await saveReport(c,report);
-  if(!replay){
-    metadata.clock={initial:await verifyClock(c)};
-    await saveReport(c,report);
-  }
+  metadata.clock={initial:calibration};
+  if(!replay&&backend!=='ssh'&&calibration.source!=='ntp')throw Error('Local scheduled search requires a precise NTP clock');
   if(c.publish){
     try{
       publisher=new Publisher(c);
@@ -49,22 +51,29 @@ try {
       console.warn('Publication disabled: '+publishProblem);
     }
   }
-  if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
-    observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
+  const runnerClockKnown=Number.isFinite(calibration.offsetMs);
+  const correctedWait=t=>waitUntil(t,{now:()=>now()});
+  if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0&&runnerClockKnown){
+    observation=notifyObservation(c,{day,mode,runId},target,{now:()=>now(),wait:correctedWait}).catch(()=>({state:'review_required'}));
   }
-  const backend=searchBackend();
-  const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay}):null;
+  const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay},runnerClockKnown?now():-Infinity):null;
   const prepareAt=(earlyAt??scheduled)-c.prepareBeforeSeconds*1000;
-  if(!replay&&Date.now()<prepareAt){
+  if(!replay&&runnerClockKnown&&now()<prepareAt){
     console.log('[wait] Browser preparation: '+localTime(prepareAt));
-    await waitUntil(prepareAt);
+    await correctedWait(prepareAt);
   }
   if(!replay){
-    metadata.clock.preparation=await verifyClock(c);
+    const updated=await verifyClock(c);
+    metadata.clock.preparation=updated;
+    // Never replace a precise anchor with a less precise fallback.
+    if(Number.isFinite(updated.offsetMs)&&(updated.source==='ntp'||calibration.source!=='ntp')){
+      calibration=updated;now=anchoredClock(Date.now()+updated.offsetMs);
+    }
+    if(backend!=='ssh'&&calibration.source!=='ntp')throw Error('Local scheduled search requires a precise NTP clock');
     await saveReport(c,report);
   }
   let searchStarted=null;
-  const preparationStarted=Date.now();
+  const preparationStarted=now();
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
@@ -76,7 +85,7 @@ try {
   let earlyRows=[];
   metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
   const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
-  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,earlyAtMs:earlyAt,onEarly:async p=>{
+  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,earlyAtMs:earlyAt,clockOffsetMs:backend==='local'&&!replay?now()-Date.now():null,onEarly:async p=>{
     earlyRows=p.rows;
     metadata.early={...metadata.early,state:'captured',pages:p.pages,rows:p.rows.length};
     report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'awaiting-final-search'}));
@@ -84,17 +93,23 @@ try {
     console.log('[early] Captured: '+earlyRows.length);
   },onStatus:async(message,status)=>{
     if(status.code==='early-page-open'){
-      const started=status.startedAtMs??Date.now();
+      const started=status.startedAtMs??now();
       metadata.early={...metadata.early,state:'collecting',startedAt:new Date(started).toISOString()};
       console.log('[early] Search navigation: '+localTime(started)+' | Schedule offset: '+(started-earlyAt)+' ms');
     }
-    if(status.code==='clock-verified')metadata.clock={...metadata.clock,vmNtpSynchronized:true};
-    if(status.code==='clock-error')metadata.clock={...metadata.clock,vmNtpSynchronized:false};
+    if(['clock-verified','clock-corrected'].includes(status.code)){
+      metadata.clock={...metadata.clock,vm:{source:status.clockSource,offsetMs:status.offsetMs,uncertaintyMs:status.uncertaintyMs,ntpSynchronized:status.ntpSynchronized}};
+      if(calibration.source!=='ntp'&&Number.isSafeInteger(status.nowMs))now=anchoredClock(status.nowMs);
+      if(!observation&&!runnerClockKnown&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
+        observation=notifyObservation(c,{day,mode,runId},target,{now:()=>now(),wait:correctedWait}).catch(()=>({state:'review_required'}));
+      }
+    }
+    if(status.code==='clock-error')metadata.clock={...metadata.clock,vm:{state:'unverified'}};
     if(status.code==='early-skipped')metadata.early={...metadata.early,state:'skipped',reason:status.detail??'unavailable'};
     console.log('[search] '+message);
-    if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));
+    if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(now()));
     if(status.code==='page-open'){
-      const started=status.startedAtMs??Date.now();
+      const started=status.startedAtMs??now();
       if(searchStarted===null)searchStarted=started;
       console.log('[search] Search navigation: '+localTime(started)+(replay?'':' | Schedule offset: '+(started-scheduled)+' ms'));
       report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'search-not-finished'}));await saveReport(c,report);
@@ -110,10 +125,10 @@ try {
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((Date.now()-searchStarted)/1000).toFixed(1)+' s'));
+  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
   console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
-if(report){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
+if(report){try{if((await finalize(report,c,{publisher,publishWinnerPosts:true,today:localDay(now(),c.timezone)})).failed)failed=true;}catch(e){failed=true;console.error('Finalization stopped: '+e.message);}}
 console.log('[run] '+(failed?'FAILED':'FINISHED'));
 if(failed)process.exitCode=1;

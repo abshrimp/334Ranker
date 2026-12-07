@@ -432,4 +432,4 @@ node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 
 ### 時刻同期の確認
 
-ライブ実行では GitHub Actions の時計を開始時とブラウザ準備時に外部 NTP（Apple / Cloudflare / Google）と比較します。許容誤差は CLOCK_MAX_ERROR_MS（既定 500ms）。通信の不確かさ込みで上限を超える、または UDP 123 の応答を取得できない場合は失敗として停止し、自動時刻変更は行いません。SSH の定時取得では VM の timedatectl NTPSynchronized も確認します。過去日リプレイでは時刻検証を省略します。NTP の状態はミリ秒精度の保証ではありません。
+ライブ実行では Actions と VM それぞれの外部 NTP 時刻との差を測定し、信頼できる補正値を単調時計に反映します。CLOCK_MAX_ERROR_MS（既定 500ms）は補正前の警告基準および NTP 推定の不確かさの上限で、時計のずれそのものを理由に停止しません。Actions の NTP が利用できない場合は HTTPS Date を粗い時刻の補助に使い、両方が利用できない場合は SSH を早めに開始して VM に定時処理を委ねます。VM は外部 NTP が利用できない場合に OS の NTPSynchronized を確認し、同期済みならシステム時刻を使用します（誤差の実測ではありません）。VM の時刻源が一致しない、または同期済みの時計も信頼できる NTP もない場合は停止します。OS 時刻の変更や sudo は不要です。過去日リプレイでは時刻検証を省略します。

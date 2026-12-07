@@ -51,16 +51,47 @@ export function sampleNtp(host,{timeoutMs=3500}={}){
   });
  });
 }
-export async function verifyClock(c,{sample=sampleNtp,log=console.log}={}){
+// Intersect the uncertainty intervals; reject inconsistent independent clocks.
+export function consensus(samples,limit){
+ const usable=samples.filter(s=>Number.isFinite(s.offsetMs)&&Number.isFinite(s.uncertaintyMs)&&s.uncertaintyMs>=0&&s.uncertaintyMs<=limit);
+ if(!usable.length)return null;
+ const lo=Math.max(...usable.map(s=>s.offsetMs-s.uncertaintyMs));
+ const hi=Math.min(...usable.map(s=>s.offsetMs+s.uncertaintyMs));
+ if(lo>hi)return null;
+ return {offsetMs:(lo+hi)/2,uncertaintyMs:(hi-lo)/2};
+}
+export async function sampleHttps(url,{fetcher=fetch}={}){
+ const t1=Date.now(),mono=performance.now();
+ const response=await fetcher(url,{method:'HEAD',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3500)});
+ const elapsed=performance.now()-mono,t4=Date.now();
+ const date=Date.parse(response.headers.get('date')??'');
+ const age=Number(response.headers.get('age')??0);
+ if(!response.ok||!Number.isFinite(date)||age!==0||elapsed>2000||Math.abs(t4-t1-elapsed)>20)throw Error('Unreliable HTTPS clock');
+ // HTTP Date has only whole-second precision. Never use this as a precise VM clock.
+ return {host:new URL(url).hostname,offsetMs:date+500-(t1+t4)/2,delayMs:elapsed,uncertaintyMs:500+elapsed/2};
+}
+export async function verifyClock(c,{sample=sampleNtp,https=sampleHttps,log=console.log}={}){
  const hosts=['time.apple.com','time.cloudflare.com','time.google.com'];
  const settled=await Promise.allSettled(hosts.map(host=>sample(host)));
  const valid=settled.filter(r=>r.status==='fulfilled').map(r=>r.value);
  const limit=c.clockMaxErrorMs??500;
  const results=valid.map(s=>({host:s.host,offsetMs:Math.round(s.offsetMs*10)/10,delayMs:Math.round(s.delayMs*10)/10,uncertaintyMs:Math.round(s.uncertaintyMs*10)/10}));
  for(const s of results)log('[clock] '+s.host+' | offset '+s.offsetMs+' ms | delay '+s.delayMs+' ms | uncertainty '+s.uncertaintyMs+' ms');
- if(!valid.length)throw Error('Clock verification failed: no valid NTP replies (UDP 123)');
- // Require all usable sources to agree within the allowed error, including uncertainty.
- if(valid.some(s=>Math.abs(s.offsetMs)+s.uncertaintyMs>limit))throw Error('Clock verification failed: offset or uncertainty exceeds '+limit+' ms');
- log('[clock] Verified within '+limit+' ms ('+valid.length+'/'+hosts.length+' sources)');
- return {verifiedAt:new Date().toISOString(),maxErrorMs:limit,sources:results};
+ let estimate=consensus(valid,limit),source='ntp';
+ if(!estimate){
+  const web=await Promise.allSettled(['https://www.google.com/generate_204','https://www.cloudflare.com/'].map(url=>https(url)));
+  const coarse=web.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  estimate=consensus(coarse,2000);source='https';
+ }
+ if(!estimate){
+  log('[clock] Runner time unavailable; defer scheduled search to VM if configured');
+  return {state:'unverified',source:'none',maxErrorMs:limit,sources:results};
+ }
+ const state=source==='https'?'coarse':Math.abs(estimate.offsetMs)+estimate.uncertaintyMs<=limit?'verified':'corrected';
+ log('[clock] '+state+' via '+source+' | correction '+Math.round(estimate.offsetMs)+' ms | uncertainty '+Math.round(estimate.uncertaintyMs)+' ms');
+ return {state,source,...estimate,verifiedAt:new Date(Date.now()+estimate.offsetMs).toISOString(),maxErrorMs:limit,sources:results};
+}
+export function anchoredClock(epoch,{monotonic=()=>performance.now()}={}){
+ const anchor=monotonic();
+ return ()=>epoch+(monotonic()-anchor);
 }
