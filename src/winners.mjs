@@ -1,4 +1,5 @@
 import {claim} from './delivery.mjs';
+import {publicationReason} from './publish.mjs';
 import {saveReport} from './report.mjs';
 import {publicationText,publicationDateAllowed} from './run-mode.mjs';
 import {localDay} from './timezone.mjs';
@@ -17,16 +18,23 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
  // One write at a time on the same channel; image rendering is independent.
  for(const item of batch.items){
   if(blocked(batch.httpStatus)){item.state='skipped';item.reason='access-denied-or-rate-limited';continue;}
+  let stage='validate-winner';
   try{
    if(typeof item.userId!=='string'||!/^\d{1,30}$/.test(item.userId)||typeof item.sourcePostId!=='string'||!/^\d{1,30}$/.test(item.sourcePostId))throw Error('Invalid winner identifier');
+   stage='claim';
    if(!await claimFn({...c,mode:report.mode??'live',claimScope:report.claimScope},report.day,'winner-'+item.userId,report.runId)){
     item.state='already-claimed';await save(c,report);continue;
    }
+   stage='save-reservation';
    item.state='reserved';await save(c,report);
+   stage='quote';
    item.id=await publisher.quote(publicationText(c,c.winnerText),item.sourcePostId);
    item.state='posted';
   }catch(err){
    item.state='review_required';
+   item.stage=err.stage??stage;
+   item.reason=publicationReason(err,c);
+   console.error('[publish] Winner '+item.sourcePostId+' '+item.stage+': '+item.reason);
    if(err.status){item.httpStatus=err.status;if(blocked(err.status))batch.httpStatus=err.status;}
    if(err.bufferId)item.bufferId=err.bufferId;
   }
