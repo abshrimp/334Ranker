@@ -27,3 +27,11 @@ def test_two_phase_schedule_validation():
     for extra in [('--early-at-ms','200'),('--early-at-ms','300','--start-at-ms','300')]:
         with pytest.raises(ValueError):
             collector_args(request(*extra),100)
+
+
+def test_vm_clock_requires_synchronized_status():
+    from types import SimpleNamespace
+    from scripts.ssh_collect import verify_vm_clock
+    assert verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=0,stdout='yes\n'))
+    assert not verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=0,stdout='no\n'))
+    assert not verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=1,stdout='yes\n'))

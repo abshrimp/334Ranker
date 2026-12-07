@@ -96,6 +96,11 @@ class ChromeStartupError(TransientError):
         self.detail = detail
         super().__init__('Chrome startup failed: '+detail)
 
+class ChromeConfigurationError(CollectionError):
+    def __init__(self, detail):
+        self.detail = detail
+        super().__init__('Chrome configuration error: '+detail)
+
 class ProfileBusy(CollectionError):
     detail = 'profile-in-use'
 
@@ -266,14 +271,10 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
                 raise ResponseError('Early search did not return a confirmed response')
             if on_early:
                 on_early(list(events.rows.values()))
-            # Continue monitoring for access errors while waiting. Do not scroll or replay.
-            status('waiting-for-start')
-            wait_until(events, config.start_at_ms)
-            events.pump(0)
-    else:
-        if config.start_at_ms and config.start_at_ms > time.time_ns()//1000000:
-            status('waiting-for-start')
-            wait_until(events, config.start_at_ms)
+    # Even if startup missed the early slot, never start final search before its scheduled time.
+    if config.start_at_ms and config.start_at_ms > time.time_ns()//1000000:
+        status('waiting-for-start')
+        wait_until(events, config.start_at_ms)
     events.pump(0)
     if not signed_in(cdp):
         raise SessionError('Session no longer confirmed')
@@ -322,10 +323,15 @@ def open_chrome(profile, binary, config, websocket):
     check_profile_lock(profile)
     marker = profile/'DevToolsActivePort'
     marker.unlink(missing_ok=True)
-    process = subprocess.Popen([binary, '--user-data-dir='+str(profile),
-        '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-        '--no-first-run', '--no-default-browser-check', 'about:blank'],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        process = subprocess.Popen([binary, '--user-data-dir='+str(profile),
+            '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+            '--no-first-run', '--no-default-browser-check', 'about:blank'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (FileNotFoundError, PermissionError) as exc:
+        raise ChromeConfigurationError('missing-binary') from exc
+    except OSError as exc:
+        raise ChromeStartupError('chrome-exited') from exc
     ws = None
     cdp = None
     try:
@@ -348,10 +354,10 @@ def start_with_retry(start, config, status, sleep=time.sleep):
         status('browser-start')
         try:
             return start()
-        except ChromeStartupError:
+        except ChromeStartupError as exc:
             if attempt > config.max_retries:
                 raise
-            status('retry', seconds=delay)
+            status('retry', seconds=delay, detail=exc.detail)
             sleep(delay)
             delay = min(config.retry_max_sec, delay*2)
 
@@ -367,9 +373,9 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     if config.headless:
         raise CollectionError('Direct CDP backend requires headed Chrome')
     if not os.environ.get('DISPLAY'):
-        raise CollectionError('Missing display; use Xvfb')
+        raise ChromeConfigurationError('missing-display')
     if not shutil.which(binary):
-        raise CollectionError('Google Chrome binary not found')
+        raise ChromeConfigurationError('missing-binary')
     status = on_status or (lambda *a, **kw: None)
     process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
     try:

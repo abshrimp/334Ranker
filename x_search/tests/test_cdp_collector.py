@@ -90,3 +90,28 @@ def test_early_and_final_loader_isolation():
     events.handle(response('final','new'))
     events.handle({'method':'Network.loadingFinished','params':{'requestId':'new'}})
     assert events.pages==1
+
+
+def test_late_early_slot_still_waits_for_final(monkeypatch):
+    import x_search.cdp_collector as mod
+    calls=[]
+    class FakeCDP:
+        events=[]
+        def call(self, method, params=None):
+            return {}
+    class FakeEvents:
+        def __init__(self,*args):
+            self.pages=1;self.pending={};self.rows={};self.exhausted=True;self.main_frame='main'
+        def pump(self,seconds):
+            pass
+    monkeypatch.setattr(mod,'SearchEvents',FakeEvents)
+    monkeypatch.setattr(mod,'navigate',lambda *a:'home')
+    monkeypatch.setattr(mod,'signed_in',lambda *a:True)
+    monkeypatch.setattr(mod,'wait_until',lambda events,at:calls.append(('wait',at)))
+    monkeypatch.setattr(mod,'start_search',lambda cdp,events,config,status,code:calls.append(('search',code)))
+    monkeypatch.setattr(mod.time,'time_ns',lambda:2000*1000000)
+    config=SimpleNamespace(early_at_ms=1000,start_at_ms=3000,timeout_ms=100,initial_wait_ms=0,max_scroll=0,response_timeout_ms=100)
+    cdp=FakeCDP()
+    assert mod.run_search(cdp,config,on_status=lambda code,**kw:calls.append(('status',code)))==[]
+    assert ('status','early-skipped') in calls
+    assert calls.index(('wait',3000))<calls.index(('search','page-open'))

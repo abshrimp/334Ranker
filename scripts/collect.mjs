@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {verifyClock} from '../src/clock.mjs';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
@@ -36,6 +37,10 @@ try {
   const metadata={operation:'SearchTimeline',source:'x-search'};
   report.metadata=metadata;
   await saveReport(c,report);
+  if(!replay){
+    metadata.clock={initial:await verifyClock(c)};
+    await saveReport(c,report);
+  }
   if(c.publish){
     try{
       publisher=new Publisher(c);
@@ -53,6 +58,10 @@ try {
   if(!replay&&Date.now()<prepareAt){
     console.log('[wait] Browser preparation: '+localTime(prepareAt));
     await waitUntil(prepareAt);
+  }
+  if(!replay){
+    metadata.clock.preparation=await verifyClock(c);
+    await saveReport(c,report);
   }
   let searchStarted=null;
   const preparationStarted=Date.now();
@@ -74,7 +83,13 @@ try {
     await saveReport(c,report);
     console.log('[early] Captured: '+earlyRows.length);
   },onStatus:async(message,status)=>{
-    if(status.code==='early-page-open')metadata.early={...metadata.early,state:'collecting',startedAt:new Date(status.startedAtMs??Date.now()).toISOString()};
+    if(status.code==='early-page-open'){
+      const started=status.startedAtMs??Date.now();
+      metadata.early={...metadata.early,state:'collecting',startedAt:new Date(started).toISOString()};
+      console.log('[early] Search navigation: '+localTime(started)+' | Schedule offset: '+(started-earlyAt)+' ms');
+    }
+    if(status.code==='clock-verified')metadata.clock={...metadata.clock,vmNtpSynchronized:true};
+    if(status.code==='clock-error')metadata.clock={...metadata.clock,vmNtpSynchronized:false};
     if(status.code==='early-skipped')metadata.early={...metadata.early,state:'skipped',reason:status.detail??'unavailable'};
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));

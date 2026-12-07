@@ -18,7 +18,7 @@ export function decodeSearchEvent(event){
 }
 export function searchStatus(event){
  const number=(n)=>Number.isSafeInteger(n)&&n>=0;
- const labels={'session-validated':'Session validated','browser-start':'Launching Chromium','early-page-open':'Opening early X Latest search','early-skipped':'Early snapshot skipped','startup-error':'Chrome startup failed','profile-busy-error':'Chrome profile is in use','login-check':'Checking signed-in X home page','browser-ready':'Browser ready; signed-in page confirmed','screenshot-saved':'Diagnostic screenshot saved','screenshot-skipped':'Diagnostic screenshot skipped or unavailable','waiting-for-start':'Waiting for scheduled search','page-open':'Opening X Latest search','session-error':'Session invalid or login required','access-error':'Access denied or rate limited; no retry','challenge-error':'Cloudflare security challenge; collection stopped without retry','challenge-observing':'Observing challenge page for 15 seconds (diagnostics only)','transient-error':'Temporary failure; retry limit reached','response-error':'Unexpected search response','collection-error':'Browser or collection failure','output-error':'Output failure','unexpected-error':'Unexpected collector failure'};
+ const labels={'session-validated':'Session validated','browser-start':'Launching Chromium','early-page-open':'Opening early X Latest search','early-skipped':'Early snapshot skipped','startup-error':'Chrome startup failed','profile-busy-error':'Chrome profile is in use','clock-verified':'VM clock synchronized','clock-error':'VM clock synchronization check failed','login-check':'Checking signed-in X home page','browser-ready':'Browser ready; signed-in page confirmed','screenshot-saved':'Diagnostic screenshot saved','screenshot-skipped':'Diagnostic screenshot skipped or unavailable','waiting-for-start':'Waiting for scheduled search','page-open':'Opening X Latest search','session-error':'Session invalid or login required','access-error':'Access denied or rate limited; no retry','challenge-error':'Cloudflare security challenge; collection stopped without retry','challenge-observing':'Observing challenge page for 15 seconds (diagnostics only)','transient-error':'Temporary failure; retry limit reached','response-error':'Unexpected search response','collection-error':'Browser or collection failure','output-error':'Output failure','unexpected-error':'Unexpected collector failure'};
  const code=event.code;
  if(code==='http-response'){
   if(!['navigation','search-timeline'].includes(event.source)||!number(event.httpStatus)||event.httpStatus<100||event.httpStatus>599)throw Error('Invalid HTTP response status');
@@ -30,7 +30,8 @@ export function searchStatus(event){
  }
  if(code==='retry'){
   if(typeof event.seconds!=='number'||!Number.isFinite(event.seconds)||event.seconds<0)throw Error('Invalid retry status');
-  return {message:'Temporary failure; retrying in '+event.seconds+' s',code};
+  const detail=['startup-timeout','chrome-exited','cdp-connect'].includes(event.detail)?event.detail:null;
+  return {message:'Temporary failure'+(detail?' ('+detail+')':'')+'; retrying in '+event.seconds+' s',code};
  }
  if(typeof code!=='string'||!Object.hasOwn(labels,code))throw Error('Invalid search status code');
  const httpStatus=number(event.httpStatus)&&event.httpStatus>=400&&event.httpStatus<=599?event.httpStatus:null;
@@ -86,7 +87,7 @@ export async function searchX(query,c,{onPage,onEarly,onStatus=message=>console.
   throw Error('Invalid or interrupted x-search output'+(failure?' ('+failure.kind+(failure.detail?': '+failure.detail:'')+')':''),{cause:e});
  }
  const status=await done;
- if(status.error||status.code!==0||!final){
+ if(status.error||status.code!==0||!final||failure){
   return {...last,exhausted:false,reason:'x-search-failed',diagnostic:{kind:status.error?'spawn-failed':status.signal?'interrupted':backend==='ssh'&&status.code===255?'ssh-failed':!final&&status.code===0?'missing-final':'collector-exit',...failure,exitCode:status.code??null}};
  }
  return final;

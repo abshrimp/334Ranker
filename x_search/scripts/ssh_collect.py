@@ -1,6 +1,7 @@
 """Restricted SSH forced command for the ranker NDJSON collector (Linux VM)."""
 import argparse
 import fcntl
+import json
 import math
 import os
 from pathlib import Path
@@ -53,6 +54,14 @@ def collector_args(command, now_ms):
         raise ValueError('invalid retry range')
     return [f'{flag}={value}' for flag, value in options.items()]
 
+def verify_vm_clock(run=subprocess.run):
+    try:
+        result = run(['timedatectl','show','--property=NTPSynchronized','--value'], capture_output=True, text=True, timeout=5, check=False)
+        return result.returncode == 0 and result.stdout.strip() == 'yes'
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     credentials = parser.add_mutually_exclusive_group(required=True)
@@ -72,6 +81,12 @@ def main():
     except (ValueError, OSError, OverflowError):
         print('Rejected collector request or invalid VM session', file=sys.stderr)
         return 2
+    # Live scheduled searches rely on the VM wall clock. Refuse unsynchronized clocks.
+    if any(value.startswith('--start-at-ms=') for value in forwarded):
+        synced = verify_vm_clock()
+        print(json.dumps({'type':'status','code':'clock-verified' if synced else 'clock-error'}), flush=True)
+        if not synced:
+            return 4
     root = Path(__file__).resolve().parents[1]
     os.umask(0o077)
     with open(session.with_name(session.name + '.lock'), 'a') as lock:
