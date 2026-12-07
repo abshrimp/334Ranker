@@ -17,7 +17,7 @@ test('test client routes claims and results separately',async()=>{
 });
 test('receiver: SQLite test table, idempotency, separate reservations, no live contamination', {timeout:15000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'334-db-'));const token='test-token';
- const child=spawn(process.execPath,['receiver.mjs'],{env:{...process.env,PORT:'0',STORAGE_DIR:root,RESULT_SERVER_TOKEN:token},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['scripts/receiver.mjs'],{env:{...process.env,PORT:'0',STORAGE_DIR:root,RESULT_SERVER_TOKEN:token},stdio:['ignore','pipe','pipe']});
  try{
   const port=await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',b=>{out+=b;const m=out.match(/127\.0\.0\.1:(\d+)/);if(m)resolve(Number(m[1]));});child.once('error',reject);child.once('exit',code=>reject(Error(`receiver exited ${code}`)));});
   const send=(route,method,data,auth=token)=>fetch(`http://127.0.0.1:${port}/${route}`,{method,headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -37,6 +37,16 @@ test('receiver: SQLite test table, idempotency, separate reservations, no live c
   assert.equal((await send(`test/claims/${day}/winner`,'POST',{runId:'101-1',claimScope:'github-101'})).status,201);
   await assert.rejects(fs.stat(path.join(root,day)),{code:'ENOENT'});
   assert.equal((await send(`claims/${day}/winner`,'POST',{runId:'live-1'})).status,201);
+  assert.equal((await send(`claims/${day}/observation`,'POST',{runId:'live-1'})).status,201);
+  assert.equal((await send(`claims/${day}/observation`,'POST',{runId:'live-2'})).status,409);
+  assert.equal((await send(`test/claims/${day}/observation`,'POST',reservation)).status,404);
+  assert.equal((await send(`claims/${day}/winner-1`,'POST',{runId:'live-2'})).status,409);
+  assert.equal((await send('claims/2026-12-07/winner-1','POST',{runId:'live-2'})).status,201);
+  assert.equal((await send('claims/2026-12-07/winner-1','POST',{runId:'live-3'})).status,409);
+  assert.equal((await send('claims/2026-12-07/winner-2','POST',{runId:'live-3'})).status,201);
+  assert.equal((await send('claims/2026-12-07/winner','POST',{runId:'live-3'})).status,409);
+  assert.equal((await send(`test/claims/${day}/winner-1`,'POST',reservation)).status,409);
+  assert.equal((await send(`test/claims/${day}/winner-1`,'POST',{runId:'new',claimScope:'new'})).status,201);
   const live={...payload,runId:'live-1',report:{...payload.report,runId:'live-1',mode:'live'}};
   assert.equal((await send(`results/${day}`,'PUT',live)).status,201);
   const db=new DatabaseSync(path.join(root,'tests.sqlite3'),{readOnly:true});try{

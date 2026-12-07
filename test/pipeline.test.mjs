@@ -5,20 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {settings} from '../src/settings.mjs';
 import {finalize} from '../src/finalize.mjs';
-import {canPublishTop,publishOnce,winnerPostUrl,saveReport} from '../src/report.mjs';
+import {canPublishTop,publishOnce,saveReport} from '../src/report.mjs';
 const day='2026-12-07';
-const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0,distanceMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
+const sample=()=>({day,runId:'test',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'1',elapsedMs:0}],publication:{winner:{state:'posted',id:'2'},top:'disabled'}});
 async function withDir(fn){const output=await fs.mkdtemp(path.join(os.tmpdir(),'334-test-'));try{await fn({...settings({}),output,publish:true,receiver:'https://example.test',token:'mock'});}finally{await fs.rm(output,{recursive:true,force:true});}}
 test('split render stage posts after PNG, then delivers final report',()=>withDir(async c=>{const calls=[],report=sample();const res=await finalize(report,c,{today:day,renderFn:async()=>{calls.push('render');return {data:Buffer.from('sample'),png:'test'}},claimFn:async()=>{calls.push('claim');return true},publisher:{upload:async()=>{calls.push('upload');return '3'},post:async(text,id)=>{assert.equal(id,'3');assert.equal(text,"Today's top 30");calls.push('post');return '4'}},deliverFn:async(_,r,files)=>{assert.equal(r.publication.top.id,'4');assert.ok(files.png);calls.push('deliver')}});assert.equal(res.failed,false);assert.deepEqual(calls,['render','upload','claim','post','deliver']);assert.equal(JSON.parse(await fs.readFile(path.join(c.output,day+'.json'))).publication.top.id,'4');}));
 test('partial results and failed rendering still get delivered without posting',()=>withDir(async c=>{c.renderAttempts=1;const report=sample();report.paginationExhausted=false;let sent=false;const res=await finalize(report,c,{today:day,renderFn:async()=>{throw Error('render failed')},makePublisher:async()=>assert.fail('unexpected publication'),deliverFn:async(_,r,files)=>{assert.equal(r.renderError,'render failed');assert.equal(files.png,undefined);sent=true}});assert.equal(res.failed,true);assert.equal(sent,true);}));
 test('winner reservation does not prevent independent top publication',()=>withDir(async c=>{const report=sample();assert.equal(await publishOnce(c,report,'winner',async()=>assert.fail('duplicate post'),async()=>false),false);assert.equal(canPublishTop(c,report,day),true);assert.equal(canPublishTop(c,sample(),'2026-12-08'),false);}));
-test('prepare timing is configurable',()=>{assert.equal(settings({}).prepareBeforeMs,120000);assert.equal(settings({PREPARE_BEFORE_MS:'60000'}).prepareBeforeMs,60000);assert.throws(()=>settings({PREPARE_BEFORE_MS:'-1'}));});
-test('Apple emoji stylesheet and explicit medal font',async()=>{
- const {rankingHtml}=await import('../src/render.mjs');
- const report=sample();report.ranking[0].displayName='sample';
- const html=await rankingHtml(report,settings({}),{avatars:false});
- assert.match(html,/\.medal \{ font-family: "Apple Color Emoji"/);
- assert.match(html,/<span class="medal">/);
+test('native model marks medal glyphs for Apple Color Emoji',async()=>{
+ const {rankingModel}=await import('../src/render.mjs');
+ const m=await rankingModel(sample(),settings({}),{avatars:false});
+ assert.equal(m.rows[0].rank,'🏆');assert.equal(m.rows[0].medal,true);
 });
 test('winner failure still allows an independent image post',()=>withDir(async c=>{const report=sample();report.publication.winner={state:'review_required',reason:'response lost'};let posted=0;await finalize(report,c,{today:day,renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),claimFn:async()=>true,publisher:{upload:async()=> '3',post:async()=>{posted++;return '4'}},deliverFn:async()=>{}});assert.equal(posted,1);assert.equal(report.publication.top.id,'4');}));
 for(const status of [401,403,429])test(`winner ${status} stops further X writes, but renders and delivers`,()=>withDir(async c=>{const report=sample();report.publication.winner={state:'review_required',httpStatus:status};let delivered=false;await finalize(report,c,{today:day,renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),makePublisher:async()=>assert.fail('must not publish'),deliverFn:async()=>{delivered=true}});assert.equal(report.publication.top.state,'skipped');assert.equal(delivered,true);}));
@@ -28,24 +25,16 @@ test('delivery failure leaves local report and finalization marker',()=>withDir(
 test('existing top claim state prevents another mutation',()=>withDir(async c=>{for(const state of ['reserved','posted','review_required']){const report=sample();report.publication.top={state};assert.equal(canPublishTop(c,report,day),false);}}));
 test('temporary media failure retries upload, never public post creation',()=>withDir(async c=>{const report=sample();let upload=0,post=0;const res=await finalize(report,c,{today:day,wait:async()=>{},renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),claimFn:async()=>true,publisher:{upload:async()=>{if(++upload<3)throw Object.assign(Error('temporary'),{status:503});return '3'},post:async()=>{post++;throw Object.assign(Error('uncertain'),{status:503})}},deliverFn:async()=>{}});assert.equal(upload,3);assert.equal(post,1);assert.equal(res.failed,true);assert.equal(report.publication.top.state,'review_required');}));
 
-test('ranking renders Name, ID and Result in order without Source',async()=>{
- const {rankingHtml}=await import('../src/render.mjs');
+test('native model has Name, ID and Result in order without Source',async()=>{
+ const {rankingModel}=await import('../src/render.mjs');
  const report=sample();Object.assign(report.ranking[0],{displayName:'<sample>',username:'example_123',source:'Twitter for iPhone'});
- const html=await rankingHtml(report,settings({}),{avatars:false});
- assert.match(html,/>Name<\/td><td[^>]*>ID<\/td><td[^>]*>Result \[sec\]<\/td>/);
- assert.match(html,/class="s5 name">&lt;sample&gt;<\/td><td class="s5 user-id">@example_123<\/td><td class="s5 s8 time">0\.000<\/td>/);
- assert.doesNotMatch(html,/Twitter for iPhone|>Source<\/td>/);
+ const m=await rankingModel(report,settings({}),{avatars:false});
+ assert.deepEqual(m.headers,['Rank','','Name','ID','Result [sec]']);
+ assert.equal(m.rows[0].name,'<sample>');assert.equal(m.rows[0].username,'@example_123');assert.equal(m.rows[0].result,'0.000');assert.ok(!('source' in m.rows[0]));
  report.ranking[0].username=null;
- assert.match(await rankingHtml(report,settings({}),{avatars:false}),/class="s5 user-id">—<\/td>/);
+ assert.equal((await rankingModel(report,settings({}),{avatars:false})).rows[0].username,'—');
 });
 
-test('winner links use the screen name and safely fall back when unavailable',()=>{
- const id='2129283384065352153';
- assert.equal(winnerPostUrl({username:'example_123',id}),`https://x.com/example_123/status/${id}`);
- assert.equal(winnerPostUrl({username:null,id}),`https://x.com/i/web/status/${id}`);
- assert.equal(winnerPostUrl({username:'invalid/name',id}),`https://x.com/i/web/status/${id}`);
- assert.throws(()=>winnerPostUrl({username:'example_123',id:'not-an-id'}),/Invalid winner post ID/);
-});
 
 test('saved reports and CSV omit redundant timing fields without mutating ranking',()=>withDir(async c=>{
  const report=sample();Object.assign(report.ranking[0],{timeJst:'03:33:59.995',elapsedMs:-5,distanceMs:5});
@@ -54,4 +43,29 @@ test('saved reports and CSV omit redundant timing fields without mutating rankin
  assert.equal(csv.split('\n')[1],'"1","1","","1","-5"');
  assert.equal(saved.ranking[0].elapsedMs,-5);assert.ok(!('distanceMs' in saved.ranking[0]));assert.ok(!('timeJst' in saved.ranking[0]));
  assert.equal(report.ranking[0].distanceMs,5);assert.equal(report.ranking[0].timeJst,'03:33:59.995');
+}));
+
+test('all tied winners are quoted while image rendering proceeds, then final snapshot includes every state',{timeout:5000},()=>withDir(async c=>{
+ const report=sample();report.publication.winner='disabled';report.mode='live';
+ report.ranking.push({rank:1,id:'2',userId:'2',elapsedMs:0},{rank:3,id:'3',userId:'3',elapsedMs:1});
+ const claims=[],quotes=[];
+ let releaseQuote,releaseRender;
+ const rendered=new Promise(resolve=>{releaseQuote=resolve;});
+ const quoted=new Promise(resolve=>{releaseRender=resolve;});
+ const result=await finalize(report,c,{today:day,publishWinnerPosts:true,
+  claimFn:async(_,d,k)=>{claims.push(k);return true;},
+  publisher:{quote:async(text,id)=>{releaseRender();await rendered;quotes.push([text,id]);return '10'+id;},upload:async()=> 'media',post:async()=>{assert.equal(quotes.length,2);return '99';}},
+  renderFn:async()=>{releaseQuote();await quoted;return {data:Buffer.from('sample'),png:'test'};},
+  deliverFn:async(_,r)=>{assert.deepEqual(r.publication.winner.items.map(i=>i.id),['101','102']);assert.equal(r.publication.top.id,'99');}
+ });
+ assert.equal(result.failed,false);assert.deepEqual(claims,['winner-1','winner-2','top']);assert.deepEqual(quotes,[["Today's winner",'1'],["Today's winner",'2']]);
+}));
+test('duplicate individual winner is skipped; rate limit stops later quotes and image mutation',()=>withDir(async c=>{
+ const report=sample();report.mode='live';report.publication.winner='disabled';
+ report.ranking.push({rank:1,id:'2',userId:'2',elapsedMs:0},{rank:1,id:'3',userId:'3',elapsedMs:0});
+ const calls=[];
+ const result=await finalize(report,c,{today:day,publishWinnerPosts:true,claimFn:async(_,d,k)=>k!=='winner-1',
+  publisher:{quote:async(text,id)=>{calls.push(id);throw Object.assign(Error('rate limit'),{status:429});},upload:async()=>assert.fail('must not upload')},
+  renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async()=>{}});
+ assert.equal(result.failed,true);assert.deepEqual(calls,['2']);assert.deepEqual(report.publication.winner.items.map(i=>i.state),['already-claimed','review_required','skipped']);assert.equal(report.publication.top.state,'skipped');
 }));

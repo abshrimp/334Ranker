@@ -47,3 +47,14 @@ test('GraphQL mutation error is not a successful publication',async()=>{
  const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):json({data:{createPost:{message:'rejected'}}}));
  await assert.rejects(p.post('test'),/did not confirm/);
 });
+
+test('native X quote uses documented Twitter retweet metadata and no media',async()=>{
+ let mutations=0;
+ const p=new Publisher(c,async(_,o)=>{const {query,variables}=JSON.parse(o.body);if(query.includes('query Channels'))return json(channels);
+  mutations++;assert.deepEqual(variables.input,{text:'winner',channelId:'channel',schedulingType:'automatic',mode:'shareNow',assets:[],needsApproval:false,metadata:{twitter:{retweet:{id:'12345',comment:'winner'}}}});
+  return json({data:{createPost:{post:sent}}});
+ });
+ assert.equal(await p.quote('winner','12345'),id);
+ await assert.rejects(p.quote('winner','invalid'),/Invalid quoted post ID/);
+ assert.equal(mutations,1);
+});

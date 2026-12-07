@@ -9,12 +9,9 @@
   },
   "scripts": {
     "test": "node --test",
-    "collect": "node collect.mjs",
-    "render": "node render.mjs",
-    "receiver": "node receiver.mjs",
-    "finalize": "node finalize.mjs"
-  },
-  "dependencies": {
-    "x-client-transaction-id": "0.3.3"
+    "collect": "node scripts/collect.mjs",
+    "render": "node scripts/render.mjs",
+    "receiver": "node scripts/receiver.mjs",
+    "finalize": "node scripts/finalize.mjs"
   }
 }

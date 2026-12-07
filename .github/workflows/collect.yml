@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = past date; live = manual run; scheduled = external daily trigger'
+        description: 'test = replay completed window; live = manual run; scheduled = external daily trigger'
         type: choice
         options:
           - test
@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       day:
-        description: 'Target JST date (YYYY-MM-DD; blank = yesterday for test, today for live)'
+        description: 'Target date in TARGET_TIMEZONE (YYYY-MM-DD; blank = today)'
         required: false
         type: string
       recovery_run_id:
@@ -38,8 +38,8 @@ permissions:
   actions: read
 env:
   TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
+  TARGET_TIMEZONE: ${{ vars.TARGET_TIMEZONE || 'Asia/Tokyo' }}
   SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
-  PREPARE_BEFORE_MS: ${{ vars.PREPARE_BEFORE_MS || '120000' }}
   SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '61000' }}
   SEARCH_END_OFFSET_MS: ${{ vars.SEARCH_END_OFFSET_MS || '59999' }}
   KEYWORD: ${{ vars.KEYWORD || '334' }}
@@ -50,8 +50,6 @@ env:
   PAGE_COUNT: ${{ vars.PAGE_COUNT || '30' }}
   MAX_PAGES: ${{ vars.MAX_PAGES || '30' }}
   HTTP_TIMEOUT_MS: ${{ vars.HTTP_TIMEOUT_MS || '20000' }}
-  METADATA_TIMEOUT_MS: ${{ vars.METADATA_TIMEOUT_MS || '20000' }}
-  METADATA_ATTEMPTS: ${{ vars.METADATA_ATTEMPTS || '3' }}
   IMAGE_SCALE: ${{ vars.IMAGE_SCALE || '3' }}
   AVATAR_TIMEOUT_MS: ${{ vars.AVATAR_TIMEOUT_MS || '5000' }}
   ARTIFACT_RETENTION_DAYS: ${{ vars.ARTIFACT_RETENTION_DAYS || '30' }}
@@ -66,6 +64,9 @@ env:
   RESULT_SERVER_URL: ${{ secrets.RESULT_SERVER_URL }}
   WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
+  OBSERVATION_BEFORE_SECONDS: ${{ vars.OBSERVATION_BEFORE_SECONDS || '120' }}
+  OBSERVATION_TEXT: ${{ vars.OBSERVATION_TEXT || '334観測中 ({date})' }}
+  ERROR_TEXT: ${{ vars.ERROR_TEXT || '本日の334集計結果を正常に投稿できませんでした。' }}
   BUFFER_ORGANIZATION_ID: ${{ vars.BUFFER_ORGANIZATION_ID }}
   BUFFER_CHANNEL_ID: ${{ vars.BUFFER_CHANNEL_ID }}
   TEST_PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.test_publish == true && inputs.recovery_run_id == '' }}
@@ -80,10 +81,6 @@ jobs:
       cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: ${{ fromJSON(vars.JOB_TIMEOUT_MINUTES || '120') }}
-    env:
-      CHROMIUM_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-      REQUIRE_APPLE_EMOJI: 'true'
-      PYTHON_PATH: .venv/bin/python
     steps:
       - uses: actions/checkout@v5
         with:
@@ -91,19 +88,13 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Install Node dependencies
-        run: npm ci
-      - name: Test
-        run: npm test
       - name: Prepare renderer
-        id: renderer
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(vars.SETUP_TIMEOUT_MINUTES || '12') }}
         shell: bash
         run: bash scripts/setup-renderer.sh
+      - name: Test
+        run: npm test
       - name: Recover saved artifact (manual only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' }}
         uses: actions/download-artifact@v7
@@ -113,7 +104,6 @@ jobs:
           github-token: ${{ github.token }}
           path: results/
       - name: Search, publish and render
-        id: pipeline
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
         timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
         env:
@@ -130,8 +120,7 @@ jobs:
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-          TEST_DAYS_AGO: ${{ vars.TEST_DAYS_AGO || '1' }}
-        run: node collect.mjs "$TARGET_DAY"
+        run: node scripts/collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
         id: report
         if: ${{ !cancelled() }}
@@ -146,7 +135,6 @@ jobs:
             exit 1
           fi
       - name: Recover interrupted pipeline or explicitly selected report
-        id: recover
         if: ${{ !cancelled() && steps.report.outputs.path != '' }}
         timeout-minutes: ${{ fromJSON(vars.RECOVERY_TIMEOUT_MINUTES || '15') }}
         env:
@@ -154,7 +142,17 @@ jobs:
           RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
-        run: node recover.mjs "$REPORT_PATH"
+        run: node scripts/recover.mjs "$REPORT_PATH"
+      - name: Notify X if image publication did not complete
+        if: ${{ !cancelled() && inputs.recovery_run_id == '' && (env.PUBLISH_ENABLED == 'true' || env.TEST_PUBLISH_ENABLED == 'true') }}
+        timeout-minutes: 5
+        env:
+          REPORT_PATH: ${{ steps.report.outputs.path }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
+          TARGET_DAY: ${{ inputs.day }}
+          RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
+        run: node scripts/notify-error.mjs
       - name: Save final artifact even on failure
         id: artifact
         continue-on-error: true
