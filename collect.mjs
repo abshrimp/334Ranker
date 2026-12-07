@@ -1,9 +1,6 @@
-import {prepareTransactionId} from './src/transaction.mjs';
 import {randomUUID} from 'node:crypto';
 import {jstDay} from './src/collector.mjs';
-import {SearchClient} from './src/search.mjs';
-import {credentialsFor,authHeaders} from './src/auth.mjs';
-import {discoverBrowserDefinition} from './src/definitions.mjs';
+import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-search.mjs';
 import {settings,liveQuery,waitUntil} from './src/settings.mjs';
 import {rankLive} from './src/live-ranking.mjs';
 import {Publisher} from './src/publish.mjs';
@@ -27,18 +24,13 @@ try {
   await saveReport(c,report);
   const historical=replay;
   if(!historical) await waitUntil(scheduled-c.prepareBeforeMs);
-  const {definition,postDefinition,postError,source,fallbackOperations}=await discoverBrowserDefinition(fetch,c.publish,c);
-  const metadata={bundle:source.split('/').at(-1),fallbackOperations};
-  console.log(`Metadata bundle: ${metadata.bundle}; HAR fallback: ${fallbackOperations.join(', ')||'none'}`);
+  const metadata={operation:'SearchTimelineQuery',queryId:QUERY_ID,source:'static-android',fallbackOperations:[]};
   report.metadata=metadata;
   await saveReport(c,report);
-  await prepareTransactionId();
- console.log('Transaction generator initialized');
- const client=new SearchClient(definition,credentialsFor('search'));
+  const client=new AndroidSearchClient(androidCredentials());
   if(c.publish){
     try{
-      if(!postDefinition)throw Error(postError||'Missing post definition');
-      publisher=new Publisher(postDefinition,authHeaders(credentialsFor('post')),c);
+      publisher=new Publisher(c);
     }catch(e){
       publishProblem=e.message;c.publish=false;failed=true;
       console.warn('Publication disabled: '+publishProblem);
@@ -47,7 +39,7 @@ try {
   if(!historical&&Date.now()>scheduled)console.warn(`Search preparation finished ${Date.now()-scheduled} ms after planned time`);
   if(!historical)await waitUntil(scheduled);
   const searchStarted=Date.now();
-  const publication={winner:c.publish&&!publisher?{state:'review_required',reason:postError}:'disabled',top:'disabled'};
+  const publication={winner:'disabled',top:'disabled'};
   const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
   await saveReport(c,report);

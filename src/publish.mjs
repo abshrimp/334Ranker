@@ -1,62 +1,67 @@
-import {createHash} from 'node:crypto';
-import {generateTransactionId} from './transaction.mjs';
-import {retryAfterMs} from './retry.mjs';
-// Authorized X access only; no challenge-cookie reuse. Public post creation is never retried.
+import {retryAfterMs,sleep} from './retry.mjs';
 
-
-
+// Buffer is the sole publishing provider. Never retry a createPost mutation.
+const API='https://api.buffer.com';
+const UPLOAD='https://uploads.buffer.com/uploads';
+const fields='id status externalLink';
+const b64=s=>Buffer.from(s,'utf8').toString('base64');
+const postId=url=>{
+ try{const u=new URL(url);return u.protocol==='https:'&&['x.com','twitter.com','www.x.com','www.twitter.com'].includes(u.hostname)?u.pathname.match(/\/status\/(\d+)(?:\/|$)/)?.[1]:undefined;}catch{return undefined;}
+};
 export class Publisher {
- constructor(definition,headers,c,fetcher=fetch,transactionId=fetcher===fetch?generateTransactionId:null){if(definition?.operation!=='CreateTweet'||!/^[-_\w]{20,64}$/.test(definition.queryId)||!definition.features)throw Error('Invalid CreateTweet definition');if(definition.fieldToggles!==undefined&&(!definition.fieldToggles||typeof definition.fieldToggles!=='object'||Array.isArray(definition.fieldToggles)||Object.entries(definition.fieldToggles).some(([k,v])=>!/^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(k)||['__proto__','constructor','prototype'].includes(k)||typeof v!=='boolean')))throw Error('Invalid CreateTweet field toggles');this.d=definition;this.headers=headers;this.c=c;this.fetcher=fetcher;this.transactionId=transactionId;}
- async request(url,body,headers={},expectedStatus){
-  const requestHeaders={
-   ...this.headers,
-   'referer':'https://x.com/search?q=3&src=typed_query',
-   'sec-ch-ua':'"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
-   'sec-ch-ua-mobile':'?0',
-   'sec-ch-ua-platform':'"macOS"',
-   'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
-   ...(this.transactionId &&
-     new URL(url).pathname.endsWith('/CreateTweet') ? {
-    'x-client-transaction-id':
-      await this.transactionId('POST',new URL(url).pathname)
-   } : {}),
-   'x-twitter-active-user':'yes',
-   'x-twitter-auth-type':'OAuth2Session',
-   'x-twitter-client-language':'ja',
-   ...headers
-  };
-  const r=await this.fetcher(url,{
-   method:'POST',
-   headers:requestHeaders,
-   body,
-   redirect:'manual',
-   signal:AbortSignal.timeout(this.c.timeoutMs)
-  });
-  if(!r.ok){const e=Error(`Publish HTTP ${r.status}; stopped`);e.status=r.status;e.retryAfter=retryAfterMs(r.headers.get('retry-after'));throw e;}
-  if(expectedStatus!==undefined&&r.status!==expectedStatus)throw Error(`Unexpected upload HTTP ${r.status}; expected ${expectedStatus}`);
-  if(expectedStatus===204)return null; // APPEND has no body, even when Content-Type is text/html.
-  if(!(r.headers.get('content-type')??'').includes('application/json'))throw Error('Unexpected publish response');
-  const j=await r.json();if(j.errors?.length)throw Error('Publish API returned errors');return j;
+ constructor(c,fetcher=fetch,wait=sleep){
+  if(!c.bufferKey||!c.bufferOrg||!c.bufferChannel)throw Error('Missing BUFFER_API_KEY, BUFFER_ORGANIZATION_ID or BUFFER_CHANNEL_ID');
+  this.c=c;this.fetcher=fetcher;this.wait=wait;this.checked=false;
  }
- async post(text,mediaId=null){const variables={tweet_text:text,media:{media_entities:mediaId?[{media_id:mediaId,tagged_users:[]}]:[],possibly_sensitive:false},semantic_annotation_ids:[],disallowed_reply_options:null,semantic_annotation_options:{source:'Profile'}};const body=JSON.stringify({variables,features:this.d.features,queryId:this.d.queryId,...(Object.keys(this.d.fieldToggles??{}).length?{fieldToggles:this.d.fieldToggles}:{})});const j=await this.request(`https://x.com/i/api/graphql/${this.d.queryId}/CreateTweet`,body,{'content-type':'application/json'});const t=j?.data?.create_tweet?.tweet_results?.result;const id=t?.rest_id??t?.tweet?.rest_id??t?.legacy?.id_str;if(!/^\d+$/.test(id??''))throw Error('Post result uncertain; review required');return id;}
+ async request(url,body,headers={},expected=200){
+  const r=await this.fetcher(url,{method:'POST',headers:{Authorization:'Bearer '+this.c.bufferKey,...headers},body,redirect:'error',signal:AbortSignal.timeout(this.c.timeoutMs??20000)});
+  if(!r.ok){const e=Error('Buffer HTTP '+r.status+'; stopped');e.status=r.status;e.retryAfter=retryAfterMs(r.headers.get('retry-after'));throw e;}
+  if(r.status!==expected||!r.headers.get('content-type')?.includes('application/json'))throw Error('Unexpected Buffer response');
+  return await r.json();
+ }
+ async graphql(query,variables){
+  const j=await this.request(API,JSON.stringify({query,variables}),{'Content-Type':'application/json'});
+  if(j.errors?.length||!j.data)throw Error('Buffer GraphQL request failed; review required');
+  return j.data;
+ }
+ async checkChannel(){
+  if(this.checked)return;
+  const data=await this.graphql('query Channels($org: OrganizationId!) { channels(input: {organizationId: $org}) { id service isDisconnected isLocked } }',{org:this.c.bufferOrg});
+  const channel=data.channels?.find(x=>x.id===this.c.bufferChannel);
+  if(!channel||channel.service!=='twitter'||channel.isDisconnected||channel.isLocked)throw Object.assign(Error('Buffer X channel unavailable; stopped'),{status:403});
+  this.checked=true;
+ }
  async upload(png){
-  const u=new URL(this.c.mediaUrl);
-  if(!['https://upload.twitter.com','https://x.com','https://upload.x.com'].includes(u.origin)||!['/1.1/media/upload.json','/i/api/1.1/media/upload.json','/i/media/upload.json'].includes(u.pathname)||u.search||u.hash||u.username||u.password)throw Error('Unapproved media upload URL');
-  if(!Buffer.isBuffer(png)||!png.length)throw Error('Missing PNG data');
-  const chunk=this.c.mediaChunkBytes??1048576;
-  if(!Number.isSafeInteger(chunk)||chunk<1||chunk>5242880)throw Error('Invalid MEDIA_CHUNK_BYTES');
-  const url=params=>{const next=new URL(u);for(const [k,v] of Object.entries(params))next.searchParams.set(k,String(v));return next.href;};
-  const init=await this.request(url({command:'INIT',total_bytes:png.length,media_type:'image/png',media_category:'tweet_image'}),undefined,{},202);
-  const id=init?.media_id_string;
-  if(typeof id!=='string'||!/^\d+$/.test(id))throw Error('Media INIT result uncertain');
-  for(let offset=0,index=0;offset<png.length;offset+=chunk,index++){
-   const f=new FormData();
-   f.append('media',new Blob([png.subarray(offset,offset+chunk)],{type:'application/octet-stream'}),'blob');
-   await this.request(url({command:'APPEND',media_id:id,segment_index:index}),f,{},204);
-  }
-  const done=await this.request(url({command:'FINALIZE',media_id:id,original_md5:createHash('md5').update(png).digest('hex')}),undefined,{},201);
-  if(done?.media_id_string!==id)throw Error('Media FINALIZE result uncertain');
-  if(done.processing_info&&done.processing_info.state!=='succeeded')throw Error('Media processing not confirmed; stopped');
-  return id;
+  if(!Buffer.isBuffer(png)||!png.length||png.length>5*1024*1024)throw Error('PNG must be between 1 byte and 5 MiB for X');
+  await this.checkChannel();
+  const asset=await this.request(UPLOAD,png,{
+   'Tus-Resumable':'1.0.0','Content-Type':'application/offset+octet-stream',
+   'Upload-Length':String(png.length),
+   'Upload-Metadata':'filename '+b64('ranking.png')+',organizationId '+b64(this.c.bufferOrg)
+  },201);
+  if(typeof asset.id!=='string'||!asset.id||asset.status!=='ready'||asset.type!=='image')throw Error('Buffer image upload not confirmed');
+  return asset.id;
+ }
+ async post(text,mediaId=null){
+  await this.checkChannel();
+  const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false};
+  const data=await this.graphql('mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { '+fields+' } } ... on MutationError { message } } }',{input});
+  let post=data.createPost?.post;
+  const bufferId=post?.id;
+  if(typeof bufferId!=='string'||!bufferId)throw Error('Buffer rejected or did not confirm post creation; review required');
+  // Buffer's creation response is not proof of delivery. Query only; never replay creation.
+  try{
+   for(let i=0;i<=5;i++){
+    if(post?.status==='sent'){
+     const id=postId(post.externalLink);if(id)return id;
+    }
+    if(['error','draft','needs_approval'].includes(post?.status))throw Error('Buffer publication failed or requires approval; review required');
+    if(i===5)break;
+    await this.wait(Math.min(2000*2**i,12000));
+    post=(await this.graphql('query Post($id: PostId!) { post(input: {id: $id}) { '+fields+' } }',{id:bufferId})).post;
+    if(post?.id!==bufferId)throw Error('Buffer post lookup uncertain; review required');
+   }
+   throw Error('Buffer accepted post but X delivery is not confirmed; review required');
+  }catch(e){e.bufferId=bufferId;throw e;}
  }
 }

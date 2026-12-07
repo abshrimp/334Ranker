@@ -34,7 +34,7 @@
 | 時刻 | 処理 |
 | --- | --- |
 | 03:00 | GitHub Actions の起動予定 |
-| 03:33:01 | 検索・投稿のメタデータ取得開始予定 |
+| 03:33:01 | 検索クライアントの準備予定 |
 | 03:34:00.000–03:34:59.999 | 集計対象 |
 | 03:35:01 | 検索開始予定 |
 | 検索完了後 | 順位確定、画像生成、投稿、保存 |
@@ -71,16 +71,28 @@ npx --yes wrangler@4 secret put RESULT_SERVER_TOKEN
 
 | Secret | 用途 |
 | --- | --- |
-| `X_WEB_BEARER` | Web API の認証 |
-| `X_SEARCH_AUTH_TOKEN` | 検索用セッション |
-| `X_SEARCH_CSRF_TOKEN` | 検索用 CSRF トークン |
-| `X_POST_AUTH_TOKEN` | 投稿用セッション |
-| `X_POST_CSRF_TOKEN` | 投稿用 CSRF トークン |
+| `X_SEARCH_OAUTH_CONSUMER_KEY` | 検索用 OAuth 1.0a Consumer Key（必須） |
+| `X_SEARCH_OAUTH_CONSUMER_SECRET` | 検索用 OAuth 1.0a Consumer Secret（必須） |
+| `X_SEARCH_OAUTH_TOKEN` | 検索用 Access Token（必須） |
+| `X_SEARCH_OAUTH_TOKEN_SECRET` | 検索用 Access Token Secret（必須） |
+| `X_SEARCH_TRUSTED_DEVICE_ID` | `Trusted-Device-Id`（任意） |
+| `X_SEARCH_CLIENT_UUID` | `X-Client-Uuid`（任意） |
+| `X_SEARCH_CLIENT_DEVICE_ID` | `X-Twitter-Client-Deviceid`（任意） |
+| `X_SEARCH_CLIENT_ADID` | `X-Twitter-Client-Adid`（任意） |
+| `X_SEARCH_LIMIT_AD_TRACKING` | `X-Twitter-Client-Limit-Ad-Tracking`（任意、`0` または `1`） |
+| `BUFFER_API_KEY` | Buffer API キー（account:read、posts:read、posts:write、assets:write） |
+| `RESULT_SERVER_URL` | 保存先 Worker の HTTPS URL |
 | `RESULT_SERVER_TOKEN` | Worker と共通の受信トークン |
 
-Variable の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
+Secret の `RESULT_SERVER_URL` には Worker の HTTPS URL を設定します。投稿を行う場合は `PUBLISH_ENABLED=true` を設定します。
 
-X へのアクセスは許可されたセッションでのみ行ってください。認証情報は Secrets に保存し、リポジトリやログには含めないでください。検索用と投稿用の認証は独立しています。
+投稿は Buffer の公式 API のみを使用します。Buffer に投稿先の X アカウントを連携し、[API キー設定](https://publish.buffer.com/settings/api) でキーを作成してください。API キーは Secret、組織 ID と X チャンネル ID は Variables に設定します。[Quick Start](https://developers.buffer.com/guides/getting-started.html) の account / channels クエリで ID を確認できます。投稿モードは shareNow（即時投稿）です。PNG は Buffer に直接アップロードし、送信完了と X の投稿 ID を確認してから成功と記録します。受付後に完了が確認できない場合は review_required と Buffer 投稿 ID を保存し、再投稿しません。
+
+検索は Android 版 GraphQL の `SearchTimelineQuery`（`api.x.com`）を使用します。Query ID と Features はコード内に固定し、Web 版のメタデータ取得や Transaction ID の生成は行いません。OAuth 1.0a（HMAC-SHA1）の署名・nonce・timestamp はリクエストごとに生成します。検索モードは `Latest` とし、Bottom カーソルでページネーションします。
+
+検索には利用が許可された OAuth 認証情報を使用してください。端末関連の Secrets は任意で、未設定または空の場合は対応するヘッダーを送信しません。Cookie は `lang=en` のみを送信し、`__cf_bm` は使用しません。認証情報や端末固有の値はリポジトリやログには含めないでください。
+
+旧 Web 検索用の `X_WEB_BEARER`、`X_SEARCH_AUTH_TOKEN`、`X_SEARCH_CSRF_TOKEN` および旧共通セッション用の `X_AUTH_TOKEN`、`X_CSRF_TOKEN` は通常の集計・復旧では不要です。`X_SEARCH_COOKIE` も使用しません。Android 版の非公開 API は仕様変更やアクセス制限の影響を受けるため、利用が許可されていることを確認し、実環境で動作を検証してください。
 
 ### 3. 動作確認
 
@@ -146,8 +158,9 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | --- | --- | --- |
 | `BUILTIN_CRON_ENABLED` | `true` | 内蔵 cron の有効化 |
 | `PUBLISH_ENABLED` | `false` | 本番投稿 |
+| `BUFFER_ORGANIZATION_ID` | 未設定 | Buffer 組織 ID |
+| `BUFFER_CHANNEL_ID` | 未設定 | 投稿先 X チャンネル ID |
 | `ALLOW_MANUAL_PUBLISH` | `false` | 手動 live 実行での投稿許可 |
-| `RESULT_SERVER_URL` | 未設定 | 保存先 Worker の URL |
 | `TARGET_TIME` | `03:34:00.000` | 基準時刻（JST） |
 | `SEARCH_START_OFFSET_MS` | `-10` | 検索開始側の余裕 |
 | `SEARCH_END_OFFSET_MS` | `59999` | 集計終了オフセット |
@@ -157,7 +170,7 @@ https://api.github.com/repos/abshrimp/334Ranker/actions/workflows/collect.yml/di
 | `TOP_N` | `30` | 画像掲載の上位順位 |
 | `SPECIAL_RESULT_MS` | `334` | 特別掲載の経過時間 |
 | `SPECIAL_RANK` | `334` | 特別掲載の順位 |
-| `PAGE_COUNT` | `20` | 1ページの要求件数 |
+| `PAGE_COUNT` | `30` | 1ページの要求件数 |
 | `MAX_PAGES` | `30` | 最大検索ページ数 |
 | `TEST_DAYS_AGO` | `1` | テストの既定遡及日数 |
 | `TEST_POST_PREFIX` | `[TEST] ` | テスト投稿の接頭辞 |

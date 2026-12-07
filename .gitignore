@@ -1,5 +1,7 @@
 .env
 .env.*
+!.env.example
+envs/
 *.har
 har.txt
 results/
