@@ -20,3 +20,10 @@ def test_rejects_arbitrary_options(extra):
 def test_rejects_arbitrary_command():
     with pytest.raises(ValueError):
         collector_args('sh -c id', 100)
+
+
+def test_two_phase_schedule_validation():
+    assert '--early-at-ms=200' in collector_args(request('--early-at-ms','200','--start-at-ms','300'),100)
+    for extra in [('--early-at-ms','200'),('--early-at-ms','300','--start-at-ms','300')]:
+        with pytest.raises(ValueError):
+            collector_args(request(*extra),100)

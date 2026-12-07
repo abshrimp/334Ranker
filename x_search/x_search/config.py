@@ -18,11 +18,14 @@ class CollectorConfig:
     response_timeout_ms: int = 15000
     start_at_ms: int | None = None
     screenshot_dir: str | None = None
+    early_at_ms: int | None = None
 
     def __post_init__(self):
         import math
         if self.start_at_ms is not None and (type(self.start_at_ms) is not int or self.start_at_ms < 0):
             raise ValueError('start_at_ms は非負の UNIX ミリ秒を指定してください。')
+        if self.early_at_ms is not None and (type(self.early_at_ms) is not int or self.early_at_ms < 0 or self.start_at_ms is None or self.early_at_ms >= self.start_at_ms):
+            raise ValueError('Invalid early search schedule')
         if not self.query.strip() or not self.endpoint_keyword:
             raise ValueError('query / endpoint_keyword を空にできません。')
         if min(self.max_scroll, self.max_retries, self.scroll_wait_ms, self.initial_wait_ms) < 0:

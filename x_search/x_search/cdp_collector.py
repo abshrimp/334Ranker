@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import socket
+import shutil
 import time
 from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
@@ -89,6 +91,34 @@ class CDP:
             return self.events.popleft()
         return self.receive(timeout)
 
+class ChromeStartupError(TransientError):
+    def __init__(self, detail):
+        self.detail = detail
+        super().__init__('Chrome startup failed: '+detail)
+
+class ProfileBusy(CollectionError):
+    detail = 'profile-in-use'
+
+
+def check_profile_lock(profile):
+    lock = profile/'SingletonLock'
+    if not lock.is_symlink():
+        if lock.exists():
+            raise ProfileBusy('Unknown Chrome profile lock; inspect manually')
+        return
+    try:
+        host, pid = os.readlink(lock).rsplit('-', 1)
+        if host != socket.gethostname() or int(pid) <= 1:
+            raise ValueError()
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        # Chrome itself can reclaim a stale local lock. Never unlink a lock here.
+        return
+    except (ValueError, OSError) as exc:
+        raise ProfileBusy('Cannot verify Chrome profile lock') from exc
+    raise ProfileBusy('Chrome profile is in use; close the browser first')
+
+
 def page_target(profile, process, timeout):
     """Read Chrome's random loopback port, never connect to a remote debugger."""
     marker = profile / 'DevToolsActivePort'
@@ -96,7 +126,7 @@ def page_target(profile, process, timeout):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if process.poll() is not None:
-            raise CollectionError('Chrome exited; close other windows using this profile')
+            raise ChromeStartupError('chrome-exited')
         try:
             port = int(marker.read_text().splitlines()[0])
             if not 1 <= port <= 65535:
@@ -113,7 +143,7 @@ def page_target(profile, process, timeout):
         except (OSError, ValueError, IndexError, TypeError):
             pass
         time.sleep(0.1)
-    raise CollectionError('Chrome CDP startup timed out')
+    raise ChromeStartupError('startup-timeout')
 
 class SearchEvents:
     def __init__(self, cdp, config, progress, status):
@@ -125,6 +155,8 @@ class SearchEvents:
         self.exhausted = False
         self.searching = False
         self.main_frame = None
+        self.loader = None
+        self.first_only = False
 
     def handle(self, event):
         method, p = event.get('method'), event.get('params', {})
@@ -147,7 +179,7 @@ class SearchEvents:
             if self.status:
                 self.status('http-response', source='search-timeline' if is_search else 'navigation', httpStatus=code)
             check_status(code, response.get('headers'))
-            if is_search:
+            if is_search and (self.loader is None or p.get('loaderId') == self.loader) and not (self.first_only and self.pages):
                 self.pending[p['requestId']] = time.monotonic()
         elif method == 'Network.loadingFailed' and p.get('requestId') in self.pending:
             raise ResponseError('Search response did not finish loading')
@@ -155,6 +187,8 @@ class SearchEvents:
             del self.pending[p['requestId']]
             body = self.cdp.call('Network.getResponseBody', {'requestId': p['requestId']})
             rows, exhausted = decode_body(body)
+            if self.first_only and self.pages:
+                return
             for row in rows:
                 if row.get('id_str'):
                     self.rows[row['id_str']] = row
@@ -177,6 +211,7 @@ def navigate(cdp, url):
     result = cdp.call('Page.navigate', {'url': url})
     if result.get('errorText'):
         raise ResponseError('Chrome navigation failed')
+    return result.get('loaderId')
 
 def signed_in(cdp):
     result = cdp.call('Runtime.evaluate', {
@@ -184,11 +219,24 @@ def signed_in(cdp):
         'returnByValue': True})
     return result.get('result', {}).get('value') is True
 
-def run_search(cdp, config, on_progress=None, on_status=None):
+def wait_until(events, at_ms):
+    while at_ms is not None and at_ms > time.time_ns()//1000000:
+        events.pump(min(0.25, max(0, (at_ms-time.time_ns()//1000000)/1000)))
+
+
+def start_search(cdp, events, config, status, code):
+    events.searching = True
+    status(code, startedAtMs=time.time_ns()//1000000)
+    events.loader = navigate(cdp, 'https://x.com/search?q='+quote(config.query)+'&src=typed_query&f=live')
+    if not events.loader:
+        raise ResponseError('Search navigation did not return a document loader')
+
+
+def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     status = on_status or (lambda *a, **kw: None)
     for domain in ('Page', 'Network', 'Runtime'):
         cdp.call(domain + '.enable')
-    events = SearchEvents(cdp, config, on_progress, status)
+    events = SearchEvents(cdp, config, None, status)
     status('login-check')
     navigate(cdp, 'https://x.com/home')
     end = time.monotonic() + config.timeout_ms/1000
@@ -199,50 +247,81 @@ def run_search(cdp, config, on_progress=None, on_status=None):
         if time.monotonic() >= end:
             raise SessionError('Signed-in home page not confirmed; log in manually')
     status('browser-ready')
-    if config.start_at_ms and config.start_at_ms > time.time_ns()//1000000:
-        status('waiting-for-start')
-        while config.start_at_ms > time.time_ns()//1000000:
-            events.pump(min(0.5, max(0, (config.start_at_ms-time.time_ns()//1000000)/1000)))
+    if config.early_at_ms is not None:
+        if time.time_ns()//1000000 > config.early_at_ms:
+            status('early-skipped', detail='late-start')
+        else:
+            status('waiting-for-start')
+            wait_until(events, config.early_at_ms)
+            if not signed_in(cdp):
+                raise SessionError('Session no longer confirmed')
+            events.first_only = True
+            start_search(cdp, events, config, status, 'early-page-open')
+            # Bound the snapshot to the first complete response and leave time for final navigation.
+            end = min(time.monotonic()+config.response_timeout_ms/1000,
+                      time.monotonic()+max(0,(config.start_at_ms-time.time_ns()//1000000-1000)/1000))
+            while not events.pages and time.monotonic()<end:
+                events.pump(min(0.25,max(0,end-time.monotonic())))
+            if not events.pages:
+                raise ResponseError('Early search did not return a confirmed response')
+            if on_early:
+                on_early(list(events.rows.values()))
+            # Continue monitoring for access errors while waiting. Do not scroll or replay.
+            status('waiting-for-start')
+            wait_until(events, config.start_at_ms)
+            events.pump(0)
+    else:
+        if config.start_at_ms and config.start_at_ms > time.time_ns()//1000000:
+            status('waiting-for-start')
+            wait_until(events, config.start_at_ms)
     events.pump(0)
     if not signed_in(cdp):
         raise SessionError('Session no longer confirmed')
-    events.searching = True
-    status('page-open', startedAtMs=time.time_ns()//1000000)
-    navigate(cdp, 'https://x.com/search?q='+quote(config.query)+'&src=typed_query&f=live')
-    events.pump(config.initial_wait_ms/1000)
+    # Same Chrome, same tab and same WebSocket. A new document loader separates phases.
+    final = SearchEvents(cdp, config, on_progress, status)
+    final.main_frame = events.main_frame
+    start_search(cdp, final, config, status, 'page-open')
+    final.pump(config.initial_wait_ms/1000)
     for i in range(config.max_scroll):
-        if events.exhausted and not events.pending:
+        if final.exhausted and not final.pending:
             break
         cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
-        events.pump(config.scroll_wait_ms/1000)
-        status('scroll', current=i+1, total=config.max_scroll, count=len(events.rows))
+        final.pump(config.scroll_wait_ms/1000)
+        status('scroll', current=i+1, total=config.max_scroll, count=len(final.rows))
     end = time.monotonic()+config.response_timeout_ms/1000
-    while events.pending and time.monotonic()<end:
-        events.pump(0.25)
-    events.pump(0)
-    if events.pending or not events.pages:
+    while final.pending and time.monotonic()<end:
+        final.pump(0.25)
+    final.pump(0)
+    if final.pending or not final.pages:
         raise ResponseError('No confirmed complete search response')
-    return list(events.rows.values())
+    return list(final.rows.values())
 
-def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_status=None):
+def close_chrome(process, ws, cdp):
+    if cdp is not None and process.poll() is None:
+        try:
+            cdp.call('Browser.close')
+        except CollectionError:
+            pass
+    if ws is not None:
+        try:
+            ws.close(timeout=1)
+        except Exception:
+            pass
     try:
-        import websocket
-    except ImportError as exc:
-        raise CollectionError('Install websocket-client for the CDP backend') from exc
-    profile = Path(profile).expanduser().resolve(strict=True)
-    if not profile.is_dir() or not (profile/'Local State').is_file():
-        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first')
-    if config.headless:
-        raise CollectionError('Direct CDP backend requires headed Chrome')
-    # The operator must close Chrome before starting. Never attach to a running
-    # profile, steal its port, remove its locks or kill an unrelated process.
-    if (profile/'SingletonLock').is_symlink() or (profile/'SingletonLock').exists():
-        raise CollectionError('Chrome profile is locked; close the existing browser first')
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def open_chrome(profile, binary, config, websocket):
+    check_profile_lock(profile)
     marker = profile/'DevToolsActivePort'
     marker.unlink(missing_ok=True)
-    status = on_status or (lambda *a, **kw: None)
-    status('attempt', current=1, total=1)
-    status('browser-start')
     process = subprocess.Popen([binary, '--user-data-dir='+str(profile),
         '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
         '--no-first-run', '--no-default-browser-check', 'about:blank'],
@@ -254,24 +333,47 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
         ws = websocket.create_connection(url, timeout=config.timeout_ms/1000,
                                          suppress_origin=True, http_no_proxy=['127.0.0.1'])
         cdp = CDP(ws, config.response_timeout_ms/1000, websocket.WebSocketTimeoutException)
-        return run_search(cdp, config, on_progress, status)
-    except websocket.WebSocketException as exc:
-        raise CollectionError('Chrome CDP connection failed') from exc
-    finally:
-        if cdp is not None and process.poll() is None:
-            try:
-                # Browser.close can close the socket before replying.
-                cdp.call('Browser.close')
-            except CollectionError:
-                pass
-        if ws is not None:
-            ws.close(timeout=1)
+        return process, ws, cdp
+    except BaseException as exc:
+        close_chrome(process, ws, cdp)
+        if isinstance(exc, (websocket.WebSocketException, OSError)):
+            raise ChromeStartupError('cdp-connect') from exc
+        raise
+
+
+def start_with_retry(start, config, status, sleep=time.sleep):
+    delay = config.retry_base_sec
+    for attempt in range(1, config.max_retries+2):
+        status('attempt', current=attempt, total=config.max_retries+1)
+        status('browser-start')
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            return start()
+        except ChromeStartupError:
+            if attempt > config.max_retries:
+                raise
+            status('retry', seconds=delay)
+            sleep(delay)
+            delay = min(config.retry_max_sec, delay*2)
+
+
+def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_status=None, on_early=None):
+    try:
+        import websocket
+    except ImportError as exc:
+        raise CollectionError('Install websocket-client for the CDP backend') from exc
+    profile = Path(profile).expanduser().resolve(strict=True)
+    if not profile.is_dir() or not (profile/'Local State').is_file():
+        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first')
+    if config.headless:
+        raise CollectionError('Direct CDP backend requires headed Chrome')
+    if not os.environ.get('DISPLAY'):
+        raise CollectionError('Missing display; use Xvfb')
+    if not shutil.which(binary):
+        raise CollectionError('Google Chrome binary not found')
+    status = on_status or (lambda *a, **kw: None)
+    process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
+    try:
+        # Startup retries end before the first X navigation. Never retry account or search failures.
+        return run_search(cdp, config, on_progress, status, on_early)
+    finally:
+        close_chrome(process, ws, cdp)

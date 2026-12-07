@@ -3,7 +3,7 @@ import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
 import {searchBackend} from '../src/x-search-ssh.mjs';
-import {earlySearchAt,mergeSearchRows,validEarlySnapshot} from '../src/early-search.mjs';
+import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {Publisher} from '../src/publish.mjs';
@@ -47,7 +47,8 @@ try {
   if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
-  const earlyAt=earlySearchAt(c,{target,scheduled,replay});
+  const backend=searchBackend();
+  const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay}):null;
   const prepareAt=(earlyAt??scheduled)-c.prepareBeforeSeconds*1000;
   if(!replay&&Date.now()<prepareAt){
     console.log('[wait] Browser preparation: '+localTime(prepareAt));
@@ -59,40 +60,22 @@ try {
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
   console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
-  const backend=searchBackend();
   const headedTest=backend==='local'&&mode==='test'&&process.env.GITHUB_ACTIONS==='true';
   const screenshotDir=headedTest?process.env.X_SEARCH_SCREENSHOT_DIR:null;
   metadata.backend=backend;
   console.log('[search] Backend: '+backend+' | Browser mode: '+(backend==='ssh'?'VM-managed':headedTest?'headed':'headless')+' | Local screenshots: '+(screenshotDir?'enabled':'disabled'));
   let earlyRows=[];
-  if(earlyAt!==null){
-    metadata.early={scheduledAt:new Date(earlyAt).toISOString(),state:'collecting'};
+  metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
+  const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
+  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,earlyAtMs:earlyAt,onEarly:async p=>{
+    earlyRows=p.rows;
+    metadata.early={...metadata.early,state:'captured',pages:p.pages,rows:p.rows.length};
+    report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'awaiting-final-search'}));
     await saveReport(c,report);
-    console.log('[early] Snapshot scheduled: '+localTime(earlyAt)+' | first response only');
-    const early=await searchX(liveQuery(target,c),{...c,maxScroll:0,readAttempts:1},{headless:!headedTest,startAtMs:earlyAt,onStatus:async(message,status)=>{
-      console.log('[early] '+message);
-      if(status.code==='page-open')metadata.early.startedAt=new Date(status.startedAtMs??Date.now()).toISOString();
-    },onPage:async p=>{
-      if(p.pages>0){
-        report=makeReport({rows:mergeSearchRows(p.rows,[]),pages:0,exhausted:false,reason:'early-search-in-progress'});
-        await saveReport(c,report);
-      }
-    }});
-    metadata.early={...metadata.early,state:validEarlySnapshot(early)?'captured':'failed',pages:early.pages,rows:early.rows.length,...(early.diagnostic?{diagnostic:early.diagnostic}:{})};
-    if(!validEarlySnapshot(early)){
-      report=makeReport({rows:mergeSearchRows(early.rows,[]),pages:0,exhausted:false,reason:'early-search-failed',diagnostic:early.diagnostic});
-      await saveReport(c,report);
-      throw Error('Early search failed; stopping without a further search');
-    }
-    earlyRows=early.rows;
-    report=makeReport({rows:mergeSearchRows(earlyRows,[]),pages:0,exhausted:false,reason:'awaiting-final-search'});
-    await saveReport(c,report);
-    console.log('[early] Captured: '+earlyRows.length+' | preparing final search');
-  }else{
-    metadata.early={state:'skipped',reason:replay?'replay':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'};
-  }
-  const withEarly=result=>earlyAt===null?result:{...result,rows:mergeSearchRows(earlyRows,result.rows)};
-  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
+    console.log('[early] Captured: '+earlyRows.length);
+  },onStatus:async(message,status)=>{
+    if(status.code==='early-page-open')metadata.early={...metadata.early,state:'collecting',startedAt:new Date(status.startedAtMs??Date.now()).toISOString()};
+    if(status.code==='early-skipped')metadata.early={...metadata.early,state:'skipped',reason:status.detail??'unavailable'};
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));
     if(status.code==='page-open'){
@@ -106,7 +89,8 @@ try {
     if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
   }});
   const combined=withEarly(result);
-  if(earlyAt!==null)metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
+  if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
+  else if(earlyAt!==null&&metadata.early.state!=='skipped')metadata.early.state='failed';
   report=makeReport(combined);
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}

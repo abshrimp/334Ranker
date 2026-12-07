@@ -10,6 +10,3 @@ export function mergeSearchRows(early,final){
  for(const row of final)rows.set(row.id,{...row,earlyOnly:false});
  return [...rows.values()];
 }
-export function validEarlySnapshot(result){
- return result.pages>0&&(result.exhausted===true||result.reason==='scroll-cap-or-unconfirmed-end');
-}

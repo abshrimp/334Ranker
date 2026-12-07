@@ -90,3 +90,15 @@ test('SSH streams the same progress and final result without sending VM session 
  await assert.rejects(searchX('query',settings({}),{env:{...env,X_SEARCH_SSH_HOST:'-oProxyCommand=bad'}}),/SSH search configuration/);
  await assert.rejects(searchX('query',settings({}),{env:{X_SEARCH_BACKEND:'other'}}),/Invalid X_SEARCH_BACKEND/);
 });
+
+test('one collector invocation streams early snapshot independently from final completion',async()=>{
+ const early={type:'early',tweets:[tweet],pages:1};
+ const final={type:'final',tweets:[],pages:1,exhausted:true};
+ const snapshots=[];
+ let calls=0;
+ const result=await searchX('query',settings({}),{env:{},earlyAtMs:1000,startAtMs:2000,onEarly:p=>snapshots.push(p),spawnProcess:(cmd,args,opts)=>{
+  calls++;assert.equal(args[args.indexOf('--early-at-ms')+1],'1000');
+  return mockProcess([early,{type:'status',code:'page-open',startedAtMs:2000},final],0)(cmd,args,opts);
+ }});
+ assert.equal(calls,1);assert.equal(snapshots[0].rows.length,1);assert.equal(result.rows.length,0);assert.equal(result.exhausted,true);
+});

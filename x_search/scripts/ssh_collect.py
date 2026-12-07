@@ -19,6 +19,7 @@ LIMITS = {
     '--retry-base': (float, 0.001, 60),
     '--retry-max': (float, 0.001, 60),
     '--start-at-ms': (int, 0, 2**53 - 1),
+    '--early-at-ms': (int, 0, 2**53 - 1),
 }
 
 def collector_args(command, now_ms):
@@ -39,13 +40,15 @@ def collector_args(command, now_ms):
             number = convert(value)
             if not math.isfinite(number) or not low <= number <= high:
                 raise ValueError('invalid value')
-            if flag == '--start-at-ms' and number > now_ms + 3600000:
+            if flag in ('--start-at-ms', '--early-at-ms') and number > now_ms + 3600000:
                 raise ValueError('start time too far in future')
         else:
             raise ValueError('unsupported option')
         options[flag] = value
-    if not ({'--query'} | (set(LIMITS) - {'--start-at-ms'})) <= options.keys():
+    if not ({'--query'} | (set(LIMITS) - {'--start-at-ms','--early-at-ms'})) <= options.keys():
         raise ValueError('missing option')
+    if '--early-at-ms' in options and ('--start-at-ms' not in options or int(options['--early-at-ms']) >= int(options['--start-at-ms'])):
+        raise ValueError('invalid early schedule')
     if float(options['--retry-base']) > float(options['--retry-max']):
         raise ValueError('invalid retry range')
     return [f'{flag}={value}' for flag, value in options.items()]

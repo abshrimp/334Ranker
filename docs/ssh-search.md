@@ -39,7 +39,7 @@ For SSH, replace only the fixed command of the existing dedicated key in authori
 
     restrict,command="/usr/bin/xvfb-run -a /home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/334Ranker/x_search/scripts/ssh_collect.py --chrome-profile /home/ubuntu/.334ranker-chrome --headed" ssh-ed25519 AAAA... 334ranker-actions
 
-No change to GitHub secrets or workflow variables is required. Chrome runs headed on Xvfb with a random loopback-only CDP port; do not expose the port. No session JSON is needed in this mode. The profile must not be in use by another browser. No screenshots, no automatic retries, and no Playwright/Patchright runtime calls in CDP mode. The existing local/SSH session-file backend remains available. Use the same profile only for the authorized account, and do not attempt collection while the account is restricted.
+No change to GitHub secrets or workflow variables is required. Chrome runs headed on Xvfb with a random loopback-only CDP port; do not expose the port. No session JSON is needed in this mode. The profile must not be in use by another browser. No screenshots and no Playwright/Patchright runtime calls in CDP mode. Startup/CDP connection failures before navigating to X are retried up to READ_ATTEMPTS; account, access and search failures are never retried. Live early/final searches reuse one browser, tab and WebSocket. Legacy session mode skips the early snapshot. The existing local/SSH session-file backend remains available. Use the same profile only for the authorized account, and do not attempt collection while the account is restricted.
 
 ## GitHub Actions
 
