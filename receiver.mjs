@@ -6,6 +6,10 @@ const token=process.env.RESULT_SERVER_TOKEN;if(!token)throw Error('RESULT_SERVER
 const dbPath=path.join(root,'tests.sqlite3');
 const db=new DatabaseSync(dbPath);await fs.chmod(dbPath,0o600);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS error_claims (
+ day TEXT NOT NULL, scope TEXT NOT NULL, run_id TEXT NOT NULL, claimed_at TEXT NOT NULL,
+ PRIMARY KEY(day,scope)
+);
 CREATE TABLE IF NOT EXISTS test_results (
  day TEXT NOT NULL, run_id TEXT NOT NULL, report_json TEXT NOT NULL,
  ranking_csv TEXT NOT NULL, ranking_png BLOB, received_at TEXT NOT NULL,
@@ -23,6 +27,18 @@ const reply=(res,status,body={})=>{res.writeHead(status,{'content-type':'applica
 async function body(req){let n=0;const chunks=[];for await(const b of req){n+=b.length;if(n>max)throw Error('oversize');chunks.push(b);}return JSON.parse(Buffer.concat(chunks));}
 const dayOk=d=>/^\d{4}-\d{2}-\d{2}$/.test(d);const runOk=r=>typeof r==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(r);
 http.createServer(async(req,res)=>{try{const got=Buffer.from(req.headers.authorization||'');if(got.length!==auth.length||!timingSafeEqual(got,auth))return reply(res,401);const p=new URL(req.url,'http://local').pathname.split('/').filter(Boolean);const test=p[0]==='test';if(test)p.shift();const [type,day,kind]=p;if(!dayOk(day??''))return reply(res,404);
+ if(type==='claims'&&req.method==='POST'&&p.length===3&&kind==='error'){
+  const j=await body(req);if(!runOk(j.runId)||(test&&!runOk(j.claimScope)))return reply(res,400);
+  if(!test){
+   const runs=await fs.readdir(path.join(root,day,'runs')).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+   for(const run of runs){
+    let snapshot;try{snapshot=JSON.parse(await fs.readFile(path.join(root,day,'runs',run,'snapshot','report.json'),'utf8'));}catch(e){if(e.code==='ENOENT')continue;throw e;}
+    if(snapshot.publication?.top?.state==='posted')return reply(res,409);
+   }
+  }
+  const r=db.prepare('INSERT OR IGNORE INTO error_claims VALUES (?,?,?,?)').run(day,test?'test:'+j.claimScope:'live',j.runId,new Date().toISOString());
+  return reply(res,r.changes===1?201:409);
+ }
  if(test){
   if(type==='claims'&&req.method==='POST'&&p.length===3&&['winner','top'].includes(kind)){
    const j=await body(req);if(!runOk(j.runId)||!runOk(j.claimScope))return reply(res,400);
