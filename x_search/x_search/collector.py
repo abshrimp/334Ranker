@@ -228,7 +228,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         context = await p.chromium.launch_persistent_context(
             user_data_dir=profile_dir,
             channel='chrome',
-            headless=False,
+            headless=config.headless,
             no_viewport=True,
             timeout=config.timeout_ms,
             **config.extra_context_args,
