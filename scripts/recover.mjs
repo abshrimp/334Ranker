@@ -1,10 +1,10 @@
 import fs from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {settings} from './src/settings.mjs';
-import {finalize} from './src/finalize.mjs';
-import {localDay} from './src/timezone.mjs';
-import {isolateTest,publicationDateAllowed} from './src/run-mode.mjs';
-const file=process.argv[2];if(!file)throw Error('Usage: node recover.mjs report.json');
+import {settings} from '../src/settings.mjs';
+import {finalize} from '../src/finalize.mjs';
+import {localDay} from '../src/timezone.mjs';
+import {isolateTest,publicationDateAllowed} from '../src/run-mode.mjs';
+const file=process.argv[2];if(!file)throw Error('Usage: node scripts/recover.mjs report.json');
 const report=JSON.parse(await fs.readFile(file,'utf8'));const c=isolateTest(settings(),report.mode,{initial:true});
 const explicit=Boolean(process.env.RECOVERY_RUN_ID);
 if(report.finalizationFinishedAt&&!explicit){console.log('Finalization already attempted; no automatic replay');process.exit(0);}

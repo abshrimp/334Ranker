@@ -253,19 +253,19 @@ cp .env.example .env
 
 ```bash
 # 過去日の集計テスト（認証情報は環境変数で設定）
-node --env-file=.env collect.mjs --test YYYY-MM-DD
+node --env-file=.env scripts/collect.mjs --test YYYY-MM-DD
 
 # 保存済み結果から画像を生成
-node render.mjs results/YYYY-MM-DD.json
+node scripts/render.mjs results/YYYY-MM-DD.json
 
 # 画像生成と結果転送のみ
-node --env-file=.env finalize.mjs results/YYYY-MM-DD.json
+node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 ```
 
 | パス | 内容 |
 | --- | --- |
 | `src/` | 検索・集計・描画・投稿・転送 |
-| `scripts/` | 画像生成・セットアップ・実行結果の要約 |
+| `scripts/` | 実行用プログラム・画像生成・セットアップ・実行結果の要約 |
 | `worker/` | Cloudflare の保存 API とマイグレーション |
 | `test/` | 自動テスト |
 | `.github/workflows/` | GitHub Actions |

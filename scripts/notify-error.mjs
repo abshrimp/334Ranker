@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {localDay,DEFAULT_TIMEZONE} from './src/timezone.mjs';
-import {atomicWrite} from './src/report.mjs';
-import {notifyError} from './src/error-notification.mjs';
+import {localDay,DEFAULT_TIMEZONE} from '../src/timezone.mjs';
+import {atomicWrite} from '../src/report.mjs';
+import {notifyError} from '../src/error-notification.mjs';
 
 const env=process.env,mode=env.RUN_MODE==='test'?'test':'live',today=localDay(Date.now(),env.TARGET_TIMEZONE||DEFAULT_TIMEZONE);
 const fallbackDay=env.TARGET_DAY||today;

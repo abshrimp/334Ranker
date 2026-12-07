@@ -120,7 +120,7 @@ jobs:
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-        run: node collect.mjs "$TARGET_DAY"
+        run: node scripts/collect.mjs "$TARGET_DAY"
       - name: Locate checkpoint
         id: report
         if: ${{ !cancelled() }}
@@ -142,7 +142,7 @@ jobs:
           RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
-        run: node recover.mjs "$REPORT_PATH"
+        run: node scripts/recover.mjs "$REPORT_PATH"
       - name: Notify X if image publication did not complete
         if: ${{ !cancelled() && inputs.recovery_run_id == '' && (env.PUBLISH_ENABLED == 'true' || env.TEST_PUBLISH_ENABLED == 'true') }}
         timeout-minutes: 5
@@ -152,7 +152,7 @@ jobs:
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
           RUN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && 'test' || 'live' }}
-        run: node notify-error.mjs
+        run: node scripts/notify-error.mjs
       - name: Save final artifact even on failure
         id: artifact
         continue-on-error: true

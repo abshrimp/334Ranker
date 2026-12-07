@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
-import {localDay} from './src/timezone.mjs';
-import {notifyObservation} from './src/observation.mjs';
-import {AndroidSearchClient,androidCredentials,QUERY_ID} from './src/android-search.mjs';
-import {settings,liveQuery,waitUntil} from './src/settings.mjs';
-import {rankLive} from './src/live-ranking.mjs';
-import {Publisher} from './src/publish.mjs';
-import {saveReport} from './src/report.mjs';
-import {finalize} from './src/finalize.mjs';
-import {selectRun,isolateTest,publicationDateAllowed} from './src/run-mode.mjs';
+import {localDay} from '../src/timezone.mjs';
+import {notifyObservation} from '../src/observation.mjs';
+import {AndroidSearchClient,androidCredentials,QUERY_ID} from '../src/android-search.mjs';
+import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
+import {rankLive} from '../src/live-ranking.mjs';
+import {Publisher} from '../src/publish.mjs';
+import {saveReport} from '../src/report.mjs';
+import {finalize} from '../src/finalize.mjs';
+import {selectRun,isolateTest,publicationDateAllowed} from '../src/run-mode.mjs';
 
 const c=settings(), args=process.argv.slice(2);
 const {mode,day,target,scheduled,cutoff,replay}=selectRun(c,args);

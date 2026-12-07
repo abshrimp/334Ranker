@@ -17,7 +17,7 @@ test('test client routes claims and results separately',async()=>{
 });
 test('receiver: SQLite test table, idempotency, separate reservations, no live contamination', {timeout:15000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'334-db-'));const token='test-token';
- const child=spawn(process.execPath,['receiver.mjs'],{env:{...process.env,PORT:'0',STORAGE_DIR:root,RESULT_SERVER_TOKEN:token},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['scripts/receiver.mjs'],{env:{...process.env,PORT:'0',STORAGE_DIR:root,RESULT_SERVER_TOKEN:token},stdio:['ignore','pipe','pipe']});
  try{
   const port=await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',b=>{out+=b;const m=out.match(/127\.0\.0\.1:(\d+)/);if(m)resolve(Number(m[1]));});child.once('error',reject);child.once('exit',code=>reject(Error(`receiver exited ${code}`)));});
   const send=(route,method,data,auth=token)=>fetch(`http://127.0.0.1:${port}/${route}`,{method,headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json'},body:JSON.stringify(data)});
