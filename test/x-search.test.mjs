@@ -70,3 +70,23 @@ test('headed diagnostic run omits headless and forwards screenshot folder',async
  assert.ok(seen.includes('Page navigation HTTP 403'));
  assert.ok(seen.includes('Diagnostic screenshot saved'));
 });
+
+test('SSH streams the same progress and final result without sending VM session or diagnostic paths',async()=>{
+ const env={X_SEARCH_BACKEND:'ssh',X_SEARCH_SSH_HOST:'vm.example.com',X_SEARCH_SSH_USER:'ranker',X_SEARCH_SSH_KEY_PATH:'/tmp/id',X_SEARCH_SSH_KNOWN_HOSTS_PATH:'/tmp/hosts',X_SEARCH_SESSION_PATH:'/private/session'};
+ const query="334 ' test ; $(echo nope)";
+ const progress={type:'progress',tweets:[tweet],pages:1,exhausted:false};
+ const final={...progress,type:'final',exhausted:true};
+ const seen=[];
+ const result=await searchX(query,settings({}),{env,startAtMs:1796582101000,screenshotDir:'/private/screens',onPage:p=>seen.push(p),spawnProcess:(cmd,args)=>{
+  assert.equal(cmd,'ssh');assert.ok(args.includes('StrictHostKeyChecking=yes'));assert.ok(args.includes('BatchMode=yes'));
+  assert.ok(args.includes('UserKnownHostsFile=/tmp/hosts'));
+  assert.ok(args.at(-1).includes("'collect-v1'"));assert.ok(args.at(-1).includes("'1796582101000'"));
+  assert.ok(!args.at(-1).includes('/private/'));assert.ok(args.at(-1).includes("'\\''"));
+  return mockProcess([progress,final],0)('python3',['--ranker','--headless','query']);
+ }});
+ assert.equal(seen.length,1);assert.equal(result.exhausted,true);
+ const failure=await searchX(query,settings({}),{env,spawnProcess:()=>mockProcess([progress,final],255)('python3',['--ranker','--headless','query'])});
+ assert.equal(failure.exhausted,false);assert.equal(failure.diagnostic.kind,'ssh-failed');
+ await assert.rejects(searchX('query',settings({}),{env:{...env,X_SEARCH_SSH_HOST:'-oProxyCommand=bad'}}),/SSH search configuration/);
+ await assert.rejects(searchX('query',settings({}),{env:{X_SEARCH_BACKEND:'other'}}),/Invalid X_SEARCH_BACKEND/);
+});

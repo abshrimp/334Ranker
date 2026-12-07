@@ -47,6 +47,7 @@ env:
   SPECIAL_RESULT_MS: ${{ vars.SPECIAL_RESULT_MS || '334' }}
   SPECIAL_RANK: ${{ vars.SPECIAL_RANK || '334' }}
   NEAR_RESULT_MS: ${{ vars.NEAR_RESULT_MS || '10' }}
+  X_SEARCH_BACKEND: ${{ vars.X_SEARCH_BACKEND || 'local' }}
   X_SEARCH_PREPARE_BEFORE_SECONDS: ${{ vars.X_SEARCH_PREPARE_BEFORE_SECONDS || '120' }}
   X_SEARCH_MAX_SCROLL: ${{ vars.X_SEARCH_MAX_SCROLL || '30' }}
   X_SEARCH_SCROLL_WAIT_MS: ${{ vars.X_SEARCH_SCROLL_WAIT_MS || '2500' }}
@@ -98,17 +99,17 @@ jobs:
         run: bash scripts/setup-renderer.sh
       - name: Setup Python
         uses: actions/setup-python@v5
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        if: ${{ env.X_SEARCH_BACKEND == 'local' && (github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '') }}
         with:
           python-version: '3.12'
       - name: Install x-search dependencies
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        if: ${{ env.X_SEARCH_BACKEND == 'local' && (github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '') }}
         run: python -m pip install -q -e ./x_search pytest
       - name: Install Patchright Chrome
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        if: ${{ env.X_SEARCH_BACKEND == 'local' && (github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '') }}
         run: python -m patchright install chrome
       - name: Test x-search (Python)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '' }}
+        if: ${{ env.X_SEARCH_BACKEND == 'local' && (github.event_name != 'workflow_dispatch' || inputs.recovery_run_id == '') }}
         run: python -m pytest -q x_search/tests
       - name: Test 334Ranker (Node.js)
         run: npm test -- --test-reporter=spec
@@ -125,6 +126,11 @@ jobs:
         timeout-minutes: ${{ fromJSON(vars.PIPELINE_TIMEOUT_MINUTES || '65') }}
         env:
           X_SEARCH_SESSION_JSON: ${{ secrets.X_SEARCH_SESSION_JSON }}
+          X_SEARCH_SSH_HOST: ${{ secrets.X_SEARCH_SSH_HOST }}
+          X_SEARCH_SSH_USER: ${{ secrets.X_SEARCH_SSH_USER }}
+          X_SEARCH_SSH_PRIVATE_KEY: ${{ secrets.X_SEARCH_SSH_PRIVATE_KEY }}
+          X_SEARCH_SSH_KNOWN_HOSTS: ${{ secrets.X_SEARCH_SSH_KNOWN_HOSTS }}
+          X_SEARCH_SSH_PORT: ${{ vars.X_SEARCH_SSH_PORT || '22' }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           RESULT_SERVER_TOKEN: ${{ secrets.RESULT_SERVER_TOKEN }}
           TARGET_DAY: ${{ inputs.day }}
@@ -132,22 +138,42 @@ jobs:
         shell: bash
         run: |
           umask 077
-          export X_SEARCH_SESSION_PATH="$(mktemp "$RUNNER_TEMP/x-search-session.XXXXXX")"
-          trap 'rm -f "$X_SEARCH_SESSION_PATH"' EXIT
-          if [[ -z "$X_SEARCH_SESSION_JSON" ]]; then
-            echo "::error title=X search configuration::Missing required secret X_SEARCH_SESSION_JSON"
-            exit 1
-          fi
-          printf '%s' "$X_SEARCH_SESSION_JSON" > "$X_SEARCH_SESSION_PATH"
-          unset X_SEARCH_SESSION_JSON
-          echo "[setup] X search session file prepared (contents hidden)"
-          export X_SEARCH_PYTHON=python
-          if [[ "$RUN_MODE" == "test" ]]; then
-            export X_SEARCH_SCREENSHOT_DIR="$RUNNER_TEMP/x-search-screenshots"
-          fi
+          search_dir="$(mktemp -d "$RUNNER_TEMP/x-search.XXXXXX")"
+          trap 'rm -rf "$search_dir"' EXIT
+          case "$X_SEARCH_BACKEND" in
+            ssh)
+              if [[ -z "$X_SEARCH_SSH_HOST" || -z "$X_SEARCH_SSH_USER" || -z "$X_SEARCH_SSH_PRIVATE_KEY" || -z "$X_SEARCH_SSH_KNOWN_HOSTS" ]]; then
+                echo "::error title=X search configuration::Missing SSH search secrets"
+                exit 1
+              fi
+              export X_SEARCH_SSH_KEY_PATH="$search_dir/id"
+              export X_SEARCH_SSH_KNOWN_HOSTS_PATH="$search_dir/known_hosts"
+              printf '%s\n' "$X_SEARCH_SSH_PRIVATE_KEY" > "$X_SEARCH_SSH_KEY_PATH"
+              printf '%s\n' "$X_SEARCH_SSH_KNOWN_HOSTS" > "$X_SEARCH_SSH_KNOWN_HOSTS_PATH"
+              echo "[setup] SSH search configured"
+              ;;
+            local)
+              if [[ -z "$X_SEARCH_SESSION_JSON" ]]; then
+                echo "::error title=X search configuration::Missing required secret X_SEARCH_SESSION_JSON"
+                exit 1
+              fi
+              export X_SEARCH_SESSION_PATH="$search_dir/session.json"
+              printf '%s' "$X_SEARCH_SESSION_JSON" > "$X_SEARCH_SESSION_PATH"
+              export X_SEARCH_PYTHON=python
+              if [[ "$RUN_MODE" == "test" ]]; then
+                export X_SEARCH_SCREENSHOT_DIR="$RUNNER_TEMP/x-search-screenshots"
+              fi
+              echo "[setup] X search session file prepared (contents hidden)"
+              ;;
+            *)
+              echo "::error title=X search configuration::Invalid X_SEARCH_BACKEND"
+              exit 1
+              ;;
+          esac
+          unset X_SEARCH_SESSION_JSON X_SEARCH_SSH_PRIVATE_KEY X_SEARCH_SSH_KNOWN_HOSTS
           node scripts/collect.mjs "$TARGET_DAY"
       - name: Save X search screenshots (test)
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.recovery_run_id == '' }}
+        if: ${{ always() && env.X_SEARCH_BACKEND == 'local' && github.event_name == 'workflow_dispatch' && inputs.mode == 'test' && inputs.recovery_run_id == '' }}
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
