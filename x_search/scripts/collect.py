@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--response-timeout', type=int, default=15000)
     parser.add_argument('--initial-wait', type=int, default=5000)
     parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--start-at-ms', type=int, help='Prepare login and wait until this UNIX timestamp (milliseconds) before searching')
     parser.add_argument('--ranker', action='store_true', help='Emit NDJSON progress and final status for 334Ranker')
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -38,7 +39,7 @@ def main():
             headless=args.headless, max_scroll=args.max_scroll, scroll_wait_ms=args.scroll_wait,
             scroll_px=args.scroll_px, max_retries=args.max_retries, retry_base_sec=args.retry_base,
             retry_max_sec=args.retry_max, timeout_ms=args.timeout,
-            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait)
+            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms)
     except ValueError as exc:
         parser.error(str(exc))
     try:

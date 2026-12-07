@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import random
+import time
 from urllib.parse import quote, urlsplit
 from playwright.async_api import async_playwright, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 from .config import CollectorConfig
@@ -33,6 +34,43 @@ def is_transient_browser_error(exc):
         'ERR_NETWORK_CHANGED', 'ERR_INTERNET_DISCONNECTED', 'ERR_CONNECTION_CLOSED',
         'ERR_NAME_NOT_RESOLVED',
     ))
+
+
+async def wait_for_start(start_at_ms, *, now=None, sleep=None):
+    now = now or (lambda: time.time_ns() // 1_000_000)
+    sleep = sleep or asyncio.sleep
+    while True:
+        remaining = start_at_ms - now()
+        if remaining <= 0:
+            return
+        await sleep(min(remaining / 1000, 1.0))
+
+
+async def prepare_session(page, config, on_status=None):
+    """Use the normal signed-in home page, without issuing a search."""
+    if on_status is not None:
+        on_status('login-check')
+    response = await page.goto('https://x.com/home', wait_until='domcontentloaded', timeout=config.timeout_ms)
+    if response:
+        check_status(response.status)
+    if is_login_url(page.url):
+        raise SessionError('ログインまたはアカウント確認画面に移動しました。')
+    try:
+        await page.get_by_test_id('SideNav_AccountSwitcher_Button').wait_for(state='visible', timeout=config.timeout_ms)
+    except PlaywrightTimeout as exc:
+        if is_login_url(page.url):
+            raise SessionError('ログインまたはアカウント確認画面に移動しました。') from exc
+        raise TransientError('ログイン済みの画面を確認できませんでした。') from exc
+    if is_login_url(page.url):
+        raise SessionError('ログインまたはアカウント確認画面に移動しました。')
+    if on_status is not None:
+        on_status('browser-ready')
+    if config.start_at_ms > time.time_ns() // 1_000_000:
+        if on_status is not None:
+            on_status('waiting-for-start')
+        await wait_for_start(config.start_at_ms)
+    if is_login_url(page.url):
+        raise SessionError('待機中にログイン状態が失効しました。')
 
 
 async def _attempt(p, config, state, on_progress=None, on_status=None):
@@ -109,11 +147,13 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         context = await browser.new_context(storage_state=state, **config.extra_context_args)
         page = await context.new_page()
         page.set_default_timeout(config.timeout_ms)
+        if config.start_at_ms is not None:
+            await prepare_session(page, config, on_status)
         page.on('response', on_response)
         listening = True
         url = f'https://x.com/search?q={quote(config.query)}&src=typed_query&f=live'
         if on_status is not None:
-            on_status('page-open')
+            on_status('page-open', startedAtMs=time.time_ns() // 1_000_000)
         response = await page.goto(url, wait_until='domcontentloaded', timeout=config.timeout_ms)
         check_failures()
         if response:

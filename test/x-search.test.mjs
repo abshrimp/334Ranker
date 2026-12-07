@@ -44,3 +44,16 @@ test('safe status events identify access failures without logging raw data',asyn
  assert.equal(result.diagnostic.httpStatus,429);
  assert.throws(()=>searchStatus({code:'arbitrary text'}));
 });
+
+test('scheduled search forwards start time and safely exposes navigation timestamp',async()=>{
+ const start=1796582101000;
+ const seen=[];
+ const mock=mockProcess([{type:'status',code:'browser-ready'},{type:'status',code:'waiting-for-start'},{type:'status',code:'page-open',startedAtMs:start},{type:'final',tweets:[],pages:1,exhausted:true}],0);
+ const result=await searchX('query',settings({}),{env:{},startAtMs:start,spawnProcess:(cmd,args,opts)=>{
+  assert.equal(args[args.indexOf('--start-at-ms')+1],String(start));return mock(cmd,args,opts);
+ },onStatus:(message,status)=>seen.push(status)});
+ assert.equal(seen[2].startedAtMs,start);
+ assert.equal(result.exhausted,true);
+ assert.equal(settings({}).prepareBeforeSeconds,120);
+ assert.equal(settings({X_SEARCH_PREPARE_BEFORE_SECONDS:'0'}).prepareBeforeSeconds,0);
+});

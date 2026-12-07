@@ -45,23 +45,35 @@ try {
   if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0){
     observation=notifyObservation(c,{day,mode,runId},target).catch(()=>({state:'review_required'}));
   }
-  if(!replay&&Date.now()>scheduled)console.warn(`Search starting ${Date.now()-scheduled} ms after planned time`);
-  if(!replay&&Date.now()<scheduled)console.log('[wait] Waiting for scheduled search: '+localTime(scheduled));
-  if(!replay)await waitUntil(scheduled);
-  const searchStarted=Date.now();
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),searchStartedAt:new Date(searchStarted).toISOString(),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
-  report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
+  const prepareAt=scheduled-c.prepareBeforeSeconds*1000;
+  if(!replay&&Date.now()<prepareAt){
+    console.log('[wait] Browser preparation: '+localTime(prepareAt));
+    await waitUntil(prepareAt);
+  }
+  let searchStarted=null;
+  const preparationStarted=Date.now();
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
-  console.log('[search] Starting x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
-  const result=await searchX(liveQuery(target,c),c,{onPage:async p=>{
-    report=makeReport(p);await saveReport(c,report);
+  console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
+  const result=await searchX(liveQuery(target,c),c,{startAtMs:replay?null:scheduled,onStatus:async(message,status)=>{
+    console.log('[search] '+message);
+    if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(Date.now()));
+    if(status.code==='page-open'){
+      const started=status.startedAtMs??Date.now();
+      if(searchStarted===null)searchStarted=started;
+      console.log('[search] Search navigation: '+localTime(started)+(replay?'':' | Schedule offset: '+(started-scheduled)+' ms'));
+      report=makeReport({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});await saveReport(c,report);
+    }
+  },onPage:async p=>{
+    report=makeReport(p.pages===0?{...p,reason:searchStarted===null?'preparing-browser':'search-not-finished'}:p);await saveReport(c,report);
     if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
   }});
   report=makeReport(result);
   await saveReport(c,report);
   if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+((Date.now()-searchStarted)/1000).toFixed(1)+' s');
+  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((Date.now()-searchStarted)/1000).toFixed(1)+' s'));
   console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}

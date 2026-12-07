@@ -16,9 +16,12 @@ class CollectorConfig:
     retry_base_sec: float = 2.0
     retry_max_sec: float = 15.0
     response_timeout_ms: int = 15000
+    start_at_ms: int | None = None
 
     def __post_init__(self):
         import math
+        if self.start_at_ms is not None and (type(self.start_at_ms) is not int or self.start_at_ms < 0):
+            raise ValueError('start_at_ms は非負の UNIX ミリ秒を指定してください。')
         if not self.query.strip() or not self.endpoint_keyword:
             raise ValueError('query / endpoint_keyword を空にできません。')
         if min(self.max_scroll, self.max_retries, self.scroll_wait_ms, self.initial_wait_ms) < 0:
