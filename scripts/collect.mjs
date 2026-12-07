@@ -35,7 +35,7 @@ async function finishObservation(){
  console.log('[observation] '+result.state+(result.reason?' ('+result.reason+')':''));
 }
 try {
-  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(now(),c.timezone))?'not current target-zone day':null;
+  let publishProblem=c.publish&&(!c.receiver||!c.token)?'missing durable claim server':c.publish&&(replay||Number.isFinite(calibration.offsetMs))&&!publicationDateAllowed(c,{day,mode,testPublishRequested:c.testPublish},localDay(now(),c.timezone))?'not current target-zone day':null;
   if(publishProblem){c.publish=false;failed=true;console.warn('Publication disabled: '+publishProblem);}
   report={...rankLive(day,[],target,cutoff,c),pages:0,paginationExhausted:false,stopReason:'preparing',scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})};
   const metadata={operation:'SearchTimeline',source:'x-search'};
@@ -56,7 +56,7 @@ try {
   if(!replay&&c.publish&&mode==='live'&&c.observationBeforeSeconds>0&&runnerClockKnown){
     observation=notifyObservation(c,{day,mode,runId},target,{now:()=>now(),wait:correctedWait}).catch(()=>({state:'review_required'}));
   }
-  const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay},runnerClockKnown?now():-Infinity):null;
+  const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay},-Infinity):null;
   const prepareAt=(earlyAt??scheduled)-c.prepareBeforeSeconds*1000;
   if(!replay&&runnerClockKnown&&now()<prepareAt){
     console.log('[wait] Browser preparation: '+localTime(prepareAt));

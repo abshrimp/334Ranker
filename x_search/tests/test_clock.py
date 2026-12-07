@@ -21,7 +21,9 @@ def test_vm_calibrates_even_when_os_not_synchronized():
 def test_fallback_and_disagreement():
     def unavailable(_):
         raise OSError()
-    assert calibrate(500,True,sample=unavailable).source=='system'
+    fallback=calibrate(500,True,sample=unavailable)
+    assert fallback.source=='system'
+    assert fallback.uncertainty_ms is None
     with pytest.raises(ClockUnavailable):
         calibrate(500,False,sample=unavailable)
     with pytest.raises(ClockUnavailable):

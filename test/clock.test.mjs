@@ -30,3 +30,9 @@ test('corrected clock advances using monotonic time',()=>{
  mono=350;
  assert.equal(now(),10250);
 });
+
+test('disagreeing NTP clocks are not used for correction',async()=>{
+ const log=()=>{};
+ const result=await verifyClock({clockMaxErrorMs:500},{sample:async host=>({host,offsetMs:host==='time.apple.com'?10000:0,delayMs:20,uncertaintyMs:15}),https:async()=>{throw Error('unavailable');},log});
+ assert.equal(result.state,'unverified');
+});

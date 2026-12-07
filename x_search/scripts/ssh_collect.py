@@ -103,7 +103,7 @@ def main():
         child_env.update(clock.environment())
         print(json.dumps({'type':'status','code':'clock-corrected' if abs(clock.offset_ms)>limit else 'clock-verified',
                           'nowMs':now,'clockSource':clock.source,'offsetMs':round(clock.offset_ms,1),
-                          'uncertaintyMs':round(clock.uncertainty_ms,1),'ntpSynchronized':synced}), flush=True)
+                          'uncertaintyMs':round(clock.uncertainty_ms,1) if clock.uncertainty_ms is not None else None,'ntpSynchronized':synced}), flush=True)
     forwarded = [value for value in forwarded if not value.startswith('--clock-max-error-ms=')]
     root = Path(__file__).resolve().parents[1]
     os.umask(0o077)

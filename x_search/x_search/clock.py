@@ -23,7 +23,7 @@ class Clock:
     epoch_ms: int
     monotonic_ns: int
     offset_ms: float
-    uncertainty_ms: float
+    uncertainty_ms: float | None
     source: str
 
     def now_ms(self):
@@ -95,7 +95,7 @@ def calibrate(limit,synchronized,*,sample=sample_ntp):
         if not synchronized:
             raise ClockUnavailable('VM is unsynchronized and external NTP unavailable')
         # A synchronized OS is the fallback. Its exact current offset is not measured.
-        offset,error,source=0,limit,'system'
+        offset,error,source=0,None,'system'
     else:
         offset,error=estimate
         source='ntp'
