@@ -1,7 +1,9 @@
 import {snowflake,latestPerUser} from './collector.mjs';
+import {searchStartSeconds} from './settings.mjs';
 export function rankLive(day,rows,target,cutoff,c){
+ const searchStart=searchStartSeconds(target,c)*1000;
  const posts=new Map(),flying=new Map();for(const r of rows){if(r.text!==c.keyword||r.retweet||!/^\d+$/.test(r.userId??''))continue;let t;try{t=snowflake(r.id)}catch{continue}
- if(t<target+(c.leadMs??0)||t>cutoff)continue;
+ if(t<searchStart||t>cutoff)continue;
  const bucket=t<target?flying:posts;
  if(bucket.has(r.id))continue;
  const elapsedMs=t-target;bucket.set(r.id,{...r,username:/^[A-Za-z0-9_]{1,15}$/.test(r.username??'')?r.username:null,elapsedMs});}

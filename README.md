@@ -147,7 +147,7 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `TARGET_TIME` | 03:34:00.000 | 基準時刻 |
 | `TARGET_TIMEZONE` | Asia/Tokyo | タイムゾーン |
 | KEYWORD | 334 | 集計本文 |
-| `SEARCH_START_OFFSET_MS` | -10 | フライングの保存範囲（基準時刻からの負のms、0で無効） |
+| `SEARCH_START_OFFSET_MS` | -10 | 検索開始側の余裕（ms、秒単位で切り下げ） |
 | `SEARCH_END_OFFSET_MS` | 59999 | 集計終了（ms） |
 | `EARLY_SEARCH_WAIT_MS` | 3000 | 速報開始（ms、0で無効） |
 | `SEARCH_WAIT_MS` | 61000 | 本検索開始（ms） |
@@ -205,7 +205,7 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | Cloudflare D1 | 集計結果・順位・フライング投稿・投稿状態・重複防止予約 |
 | Cloudflare R2 | JSON / CSV / PNG |
 
-フライングは `SEARCH_START_OFFSET_MS` から基準時刻直前までの投稿を、負の `elapsed_ms` として `flying_posts`（テストは `test_flying_posts`）および結果JSONの `flyingPosts` に保存します。通常順位・参加人数・優勝判定・ランキングCSVには含めません。同一ユーザーの複数投稿も投稿ID単位で保存します。
+フライングは実際の検索開始時刻（`since_time`、秒単位で切り下げ）から基準時刻直前までの投稿（既定では 03:33:59.000〜03:33:59.999）を、負の `elapsed_ms` として `flying_posts`（テストは `test_flying_posts`）および結果JSONの `flyingPosts` に保存します。通常順位・参加人数・優勝判定・ランキングCSVには含めません。同一ユーザーの複数投稿も投稿ID単位で保存します。
 
 本番とテストは D1 のテーブルおよび R2 のパスで分離します。Worker 更新時はマイグレーションを適用してからデプロイします。
 
