@@ -3,6 +3,7 @@ import {verifyClock,anchoredClock} from '../src/clock.mjs';
 import {localDay} from '../src/timezone.mjs';
 import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
+import {searchWithFallback,androidFallback} from '../src/search-fallback.mjs';
 import {searchBackend} from '../src/x-search-ssh.mjs';
 import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
@@ -85,13 +86,19 @@ try {
   let earlyRows=[];
   metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
   const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
-  const result=await searchX(liveQuery(target,c),c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,earlyAtMs:earlyAt,clockOffsetMs:backend==='local'&&!replay?now()-Date.now():null,onEarly:async p=>{
+  const query=liveQuery(target,c);
+  const checkpoint=async p=>{
+    report=makeReport(withEarly(p.pages===0?{...p,reason:searchStarted===null?'preparing-browser':'search-not-finished'}:p));await saveReport(c,report);
+    if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
+  };
+  const result=await searchWithFallback({onPage:checkpoint,browser:({onPage,onStatus})=>searchX(query,c,{headless:!headedTest,screenshotDir,startAtMs:replay?null:scheduled,earlyAtMs:earlyAt,clockOffsetMs:backend==='local'&&!replay?now()-Date.now():null,onEarly:async p=>{
     earlyRows=p.rows;
     metadata.early={...metadata.early,state:'captured',pages:p.pages,rows:p.rows.length};
     report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'awaiting-final-search'}));
     await saveReport(c,report);
     console.log('[early] Captured: '+earlyRows.length);
   },onStatus:async(message,status)=>{
+    onStatus(status);
     if(status.code==='early-page-open'){
       const started=status.startedAtMs??now();
       metadata.early={...metadata.early,state:'collecting',startedAt:new Date(started).toISOString()};
@@ -114,9 +121,15 @@ try {
       console.log('[search] Search navigation: '+localTime(started)+(replay?'':' | Schedule offset: '+(started-scheduled)+' ms'));
       report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'search-not-finished'}));await saveReport(c,report);
     }
-  },onPage:async p=>{
-    report=makeReport(withEarly(p.pages===0?{...p,reason:searchStarted===null?'preparing-browser':'search-not-finished'}:p));await saveReport(c,report);
-    if(p.pages>0)console.log('[search] Responses: '+p.pages+' | Collected: '+p.rows.length+' | Eligible: '+report.validPosts+' | Participants: '+report.participants);
+  },onPage}),android:async({onPage})=>{
+    if(!replay)await correctedWait(scheduled);
+    if(searchStarted===null)searchStarted=now();
+    return androidFallback(day,query,c,{onPage});
+  },onFallback:async({state,reason,browser,fallback})=>{
+    const summary=r=>({pages:r.pages,rows:r.rows.length,reason:r.reason??null,diagnostic:r.diagnostic??null});
+    metadata.fallback={state,...(reason?{reason}:{}),browser:summary(browser),...(fallback?{android:summary(fallback)}:{})};
+    if(state==='started'){metadata.source='android-fallback';metadata.operation='SearchTimelineQuery';}
+    console.log('[fallback] Android: '+state+(reason?' ('+reason+')':''));
   }});
   const combined=withEarly(result);
   if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
