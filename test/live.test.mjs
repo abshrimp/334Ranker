@@ -34,3 +34,13 @@ test('search lead is independent of ranking eligibility even with a larger confi
 });
 
 test('new rankings use elapsedMs without redundant distanceMs',()=>{const r=rankLive(day,[row(1,1),row(1,2),row(2,3)],t,t+10000,c);assert.deepEqual(r.ranking.map(x=>[x.elapsedMs,x.rank]),[[1,1],[1,1],[2,3]]);assert.ok(r.ranking.every(x=>!Object.hasOwn(x,'distanceMs')));});
+
+test('flying posts preserve exact lead bounds, multiple attempts and valid posts from the same user',()=>{
+ const first=row(-10,1),second=row(-1,1),valid=row(0,1);
+ const r=rankLive(day,[row(-11,2),first,second,first,valid,row(-5,3),row(-4,4,'334!'),{...row(-3,5),retweet:true},row(1,6)],t,t+c.endMs,c);
+ assert.deepEqual(r.flyingPosts.map(x=>[x.userId,x.elapsedMs]),[['1',-10],['3',-5],['1',-1]]);
+ assert.deepEqual(r.ranking.map(x=>[x.userId,x.elapsedMs,x.rank]),[['1',0,1],['6',1,2]]);
+ assert.equal(r.participants,2);assert.equal(r.validPosts,2);assert.equal(displayRows(r,c).length,2);
+ assert.equal(rankLive(day,[first,valid],t,t+c.endMs,{...c,leadMs:0}).flyingPosts.length,0);
+ assert.equal(rankLive(day,[row(-2000,1)],t,t+c.endMs,{...c,leadMs:-2000}).flyingPosts.length,1);
+});
