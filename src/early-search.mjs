@@ -7,6 +7,6 @@ export function earlySearchAt(c,{target,scheduled,replay},now=Date.now()){
 export function mergeSearchRows(early,final){
  const rows=new Map();
  for(const row of early)rows.set(row.id,{...row,earlyOnly:true});
- for(const row of final)rows.set(row.id,{...row,earlyOnly:false});
+ for(const row of final)rows.set(row.id,{...row,earlyOnly:row.earlyOnly===true});
  return [...rows.values()];
 }

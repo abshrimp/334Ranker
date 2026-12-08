@@ -76,6 +76,8 @@ Settings → Secrets and variables → Actions に登録します。
 | `RESULT_SERVER_TOKEN` | 受信・重複投稿防止用トークン |
 | `BUFFER_API_KEY` | Buffer API キー（投稿時） |
 | `X_SEARCH_SESSION_JSON` | ローカル検索用セッション（local のみ） |
+| `X_SEARCH_OAUTH_CONSUMER_KEY` / `X_SEARCH_OAUTH_CONSUMER_SECRET` | Android予備検索用OAuthアプリ認証情報（任意） |
+| `X_SEARCH_OAUTH_TOKEN` / `X_SEARCH_OAUTH_TOKEN_SECRET` | Android予備検索用OAuthユーザー認証情報（任意） |
 
 投稿する場合は Buffer に X を連携し、[API キー](https://publish.buffer.com/settings/api) と [組織・チャンネル ID](https://developers.buffer.com/guides/getting-started.html) を取得します。Variables に `BUFFER_ORGANIZATION_ID`、`BUFFER_CHANNEL_ID`、`PUBLISH_ENABLED=true` を設定してください。
 
@@ -211,7 +213,7 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 
 - 本番投稿は `PUBLISH_ENABLED=true` が必要。手動 live には `ALLOW_MANUAL_PUBLISH=true` も必要です。テストは `test_publish=true` で独立して許可します。
 - 同率1位の引用は順次送信し、画像生成と並行します。画像投稿は引用処理の終了後です。Buffer の送信完了と X の投稿 ID を確認します。
-- 途中結果も保存しますが、検索完了が確認できなければランキングを公開しません。CDP の起動障害は再試行し、認証・アクセス拒否・レート制限・検索エラーでは停止します。
+- 途中結果も保存しますが、検索完了が確認できなければランキングを公開しません。CDP の起動障害は再試行します。ブラウザ検索が未完了の場合は、OAuth認証情報があれば同じ検索条件でAndroid検索に切り替えます（Actions側で実行）。401 / 403 / 429・セキュリティチャレンジ・時計検証失敗時は切り替えません。取得済み投稿はIDで統合し、最終検索で確認できない投稿は自動引用しません。両方式とも未完了なら公開しません。
 - Buffer のチャンネル・投稿状態確認は一時的な障害時に最大3回試行します。投稿作成は再送せず、成否不明時は `review_required` とします。引用失敗の段階と機密情報を除いた理由をログ・JSONに記録します。401 / 403 / 429 は後続投稿も抑止します。
 - 画像投稿が確認できない場合は、復旧後にエラー通知を試みます。通知・引用・画像投稿の重複を D1 で防止します。
 
