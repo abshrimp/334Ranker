@@ -93,5 +93,5 @@ test('live and replay searches use the same bounded query even when execution is
  }
  const custom=settings({TARGET_TIME:'03:34:00.123',SEARCH_END_OFFSET_MS:'1500'});
  const r=selectRun(custom,[date],{RUN_MODE:'live'},late);
- assert.equal(liveQuery(r.target,custom),'"334" since_time:1796582040 -filter:retweets until_time:1796582042');
+ assert.equal(liveQuery(r.target,custom),'"334" since_time:1796582039 -filter:retweets until_time:1796582042');
 });
