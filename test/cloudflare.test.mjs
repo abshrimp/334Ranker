@@ -10,9 +10,10 @@ const compactSchema=readFileSync(new URL('../worker/migrations/0002_compact_rank
 const errorSchema=readFileSync(new URL('../worker/migrations/0003_error_claims.sql',import.meta.url),'utf8');
 const observationSchema=readFileSync(new URL('../worker/migrations/0004_observation_claims.sql',import.meta.url),'utf8');
 const winnerSchema=readFileSync(new URL('../worker/migrations/0005_winner_claims.sql',import.meta.url),'utf8');
+const flyingSchema=readFileSync(new URL('../worker/migrations/0006_flying_posts.sql',import.meta.url),'utf8');
 const day='2026-12-06';
 function fixture(){
- const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema+compactSchema+errorSchema+observationSchema+winnerSchema);
+ const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON;'+schema+compactSchema+errorSchema+observationSchema+winnerSchema+flyingSchema);
  let failBatch=false,failR2=false;
  const DB={prepare(query){return {query,params:[],bind(...params){return {...this,params}},async first(){return sql.prepare(query).get(...this.params)??null},async run(){return {meta:sql.prepare(query).run(...this.params)}}}},async batch(statements){sql.exec('BEGIN');try{for(const [i,s] of statements.entries()){if(failBatch&&i===1)throw Error('simulated DB failure');sql.prepare(s.query).run(...s.params);}sql.exec('COMMIT');}catch(e){sql.exec('ROLLBACK');throw e;}}};
  const objects=new Map();const FILES={async put(key,value,opts){if(failR2)throw Error('simulated R2 failure');objects.set(key,{value:Buffer.from(value),opts});},async head(key){return objects.get(key)??null;}};
@@ -97,4 +98,23 @@ test('individual winner reservations isolate users, test scopes, and legacy clai
  assert.equal((await f.send('test/'+route,'POST',{runId:'b',claimScope:'u'})).status,201);
  assert.equal((await f.send('claims/2026-12-07/winner','POST',{runId:'a'})).status,201);
  assert.equal((await f.send('claims/2026-12-07/winner-1','POST',{runId:'b'})).status,409);
+}finally{f.sql.close();}});
+
+test('flying posts are stored separately, preserve same-user attempts and isolate live/test runs',async()=>{const f=fixture();try{
+ for(const mode of ['test','live']){
+  const j=payload(mode,'flying-1',1);j.report.flyingPosts=[{userId:'100',id:'800',elapsedMs:-10,username:'u0'},{userId:'100',id:'801',elapsedMs:-1,username:'u0'}];
+  const p=mode==='test'?'test_':'',route=(p?'test/':'')+'results/'+day;
+  assert.equal((await f.send(route,'PUT',j)).status,201);assert.equal((await f.send(route,'PUT',j)).status,200);
+  assert.equal(f.sql.prepare('SELECT participants FROM '+p+'results').get().participants,1);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM '+p+'rankings').get().n,1);
+  assert.deepEqual(f.sql.prepare('SELECT elapsed_ms FROM '+p+'flying_posts ORDER BY elapsed_ms').all().map(x=>x.elapsed_ms),[-10,-1]);
+  const saved=f.sql.prepare('SELECT report_key FROM '+p+'results').get();assert.equal(JSON.parse(f.objects.get(saved.report_key).value.toString()).flyingPosts.length,2);
+ }
+}finally{f.sql.close();}});
+test('receiver rejects nonnegative, duplicate and malformed flying posts',async()=>{const f=fixture();try{
+ const j=payload('test','bad-flying',1),row={userId:'100',id:'800',elapsedMs:-1};
+ for(const flyingPosts of [[{...row,elapsedMs:0}],[row,row],[{...row,id:j.report.ranking[0].id}],[{...row,userId:'bad'}],null]){
+  j.report.flyingPosts=flyingPosts;assert.equal((await f.send('test/results/'+day,'PUT',j)).status,400);
+ }
+ assert.equal(f.objects.size,0);
 }finally{f.sql.close();}});

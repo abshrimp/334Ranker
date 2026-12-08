@@ -39,7 +39,6 @@ permissions:
 env:
   TARGET_TIME: ${{ vars.TARGET_TIME || '03:34:00.000' }}
   TARGET_TIMEZONE: ${{ vars.TARGET_TIMEZONE || 'Asia/Tokyo' }}
-  SEARCH_START_OFFSET_MS: ${{ vars.SEARCH_START_OFFSET_MS || '-10' }}
   SEARCH_WAIT_MS: ${{ vars.SEARCH_WAIT_MS || '61000' }}
   CLOCK_MAX_ERROR_MS: ${{ vars.CLOCK_MAX_ERROR_MS || '500' }}
   EARLY_SEARCH_WAIT_MS: ${{ vars.EARLY_SEARCH_WAIT_MS || '3000' }}

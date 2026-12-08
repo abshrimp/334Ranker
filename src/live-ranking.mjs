@@ -1,16 +1,21 @@
 import {snowflake,latestPerUser} from './collector.mjs';
+import {searchStartSeconds} from './settings.mjs';
 export function rankLive(day,rows,target,cutoff,c){
- const posts=new Map();for(const r of rows){if(r.text!==c.keyword||r.retweet||!/^\d+$/.test(r.userId??''))continue;let t;try{t=snowflake(r.id)}catch{continue}// The query lead is only a search buffer, not an eligible scoring window.
- if(t<target||t>cutoff||posts.has(r.id))continue;
- const elapsedMs=t-target;posts.set(r.id,{...r,username:/^[A-Za-z0-9_]{1,15}$/.test(r.username??'')?r.username:null,elapsedMs});}
+ const searchStart=searchStartSeconds(target)*1000;
+ const posts=new Map(),flying=new Map();for(const r of rows){if(r.text!==c.keyword||r.retweet||!/^\d+$/.test(r.userId??''))continue;let t;try{t=snowflake(r.id)}catch{continue}
+ if(t<searchStart||t>cutoff)continue;
+ const bucket=t<target?flying:posts;
+ if(bucket.has(r.id))continue;
+ const elapsedMs=t-target;bucket.set(r.id,{...r,username:/^[A-Za-z0-9_]{1,15}$/.test(r.username??'')?r.username:null,elapsedMs});}
  const sorted=latestPerUser(posts.values()).sort((a,b)=>a.elapsedMs-b.elapsedMs||(BigInt(a.id)<BigInt(b.id)?-1:1));const ranking=[];
  for(const r of sorted){const previous=ranking.at(-1);ranking.push({...r,rank:previous?.elapsedMs===r.elapsedMs?previous.rank:ranking.length+1});}
- return {day,target:new Date(target).toISOString(),cutoff:new Date(cutoff).toISOString(),participants:ranking.length,validPosts:posts.size,ranking};
+ return {day,target:new Date(target).toISOString(),cutoff:new Date(cutoff).toISOString(),participants:ranking.length,validPosts:posts.size,ranking,flyingPosts:[...flying.values()].sort((a,b)=>a.elapsedMs-b.elapsedMs||(BigInt(a.id)<BigInt(b.id)?-1:1))};
 }
 export function displayRows(report,c){return report.ranking.filter(r=>r.rank<=c.top||r.elapsedMs===c.specialMs||r.rank===c.specialRank)}
 // Older snapshots may contain redundant timing fields; omit them when saving again.
 export function compactReport(report){
  if(!Array.isArray(report.ranking))return report;
- return {...report,ranking:report.ranking.map(({distanceMs,timeJst,...row})=>row)};
+ const compact=({distanceMs,timeJst,...row})=>row;
+ return {...report,ranking:report.ranking.map(compact),...(Array.isArray(report.flyingPosts)?{flyingPosts:report.flyingPosts.map(compact)}:{})};
 }
 export function csvFor(report){const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return ['rank,user_id,username,post_id,elapsed_ms',...report.ranking.map(r=>[r.rank,r.userId,r.username,r.id,r.elapsedMs].map(cell).join(','))].join('\n')+'\n';}
