@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 import pytest
 from x_search.cdp_collector import check_status, decode_body, login_url, SearchEvents
-from x_search.errors import AccessError, ChallengeError, ResponseError, SessionError
+from x_search.errors import AccessError, ChallengeError, ResponseError, SessionError, TransientError
 
 def timeline(instructions):
     return {'data': {'search_by_raw_query': {'search_timeline': {'timeline': {'instructions': instructions}}}}}
@@ -18,7 +18,7 @@ def test_unrecognized_or_denied_response_stops(data):
     with pytest.raises(ResponseError):
         decode_body({'body':json.dumps(data)})
 
-@pytest.mark.parametrize('code,kind', [(401,SessionError),(403,AccessError),(429,AccessError),(500,ResponseError)])
+@pytest.mark.parametrize('code,kind', [(401,SessionError),(403,AccessError),(429,AccessError),(500,TransientError),(503,TransientError),(400,ResponseError)])
 def test_http_failures(code,kind):
     with pytest.raises(kind):
         check_status(code)
@@ -207,3 +207,94 @@ def test_final_scroll_guard_stops_without_confirmed_end(monkeypatch):
     assert len(calls) == 3
     with pytest.raises(IncompleteSearchError, match='no-new-posts'):
         guard.require_complete(events.exhausted)
+
+@pytest.mark.parametrize('failure,pages,expected', [
+    (None, 0, 'early-skipped'),
+    (TransientError('timeout'), 0, 'early-skipped'),
+    (TransientError('timeout'), 1, 'early-partial'),
+    (SessionError('login'), 0, None),
+    (AccessError('restricted'), 0, None),
+    (ChallengeError('challenge'), 0, None),
+    (ResponseError('unrecognized'), 0, None),
+])
+def test_early_failure_is_optional_only_for_transient_or_no_response(monkeypatch, failure, pages, expected):
+    import x_search.cdp_collector as mod
+    calls, snapshots = [], []
+    clock = [0.0]
+
+    class FakeCDP:
+        def call(self, method, params=None):
+            return {}
+
+    class FakeEvents:
+        def __init__(self, *args):
+            self.phase = None
+            self.pages = 0
+            self.rows = {}
+            self.pending = {}
+            self.exhausted = False
+            self.main_frame = 'main'
+            self.first_only = False
+
+        def pump(self, seconds):
+            clock[0] += seconds
+            if self.phase == 'early-page-open' and not self.first_only:
+                self.pages = pages
+                if pages:
+                    self.rows['1'] = {'id_str': '1'}
+                if failure:
+                    raise failure
+            elif self.phase == 'page-open':
+                self.pages = 1
+                self.rows['2'] = {'id_str': '2'}
+                self.exhausted = True
+
+    def start(cdp, events, config, status, code):
+        events.phase = code
+        calls.append(code)
+
+    def wait(events, at):
+        calls.append(('wait', at))
+        if at == 60000:
+            assert events.first_only and not events.pending
+            events.pump(0)
+
+    monkeypatch.setattr(mod, 'SearchEvents', FakeEvents)
+    monkeypatch.setattr(mod, 'navigate', lambda *a: 'home')
+    monkeypatch.setattr(mod, 'signed_in', lambda *a: True)
+    monkeypatch.setattr(mod, 'wait_until', wait)
+    monkeypatch.setattr(mod, 'start_search', start)
+    monkeypatch.setattr(mod, 'now_ms', lambda: 1000)
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    config = SimpleNamespace(early_at_ms=1000, start_at_ms=60000, timeout_ms=100,
+                             initial_wait_ms=0, max_scroll=0, response_timeout_ms=100)
+    def run():
+        return mod.run_search(FakeCDP(), config,
+            on_status=lambda code, **kw: calls.append(code),
+            on_early=lambda rows, count: snapshots.append((rows, count)))
+
+    if expected is None:
+        with pytest.raises(type(failure)):
+            run()
+        assert 'page-open' not in calls
+    else:
+        assert run() == [{'id_str': '2'}]
+        assert expected in calls
+        assert calls.index(('wait', 60000)) < calls.index('page-open')
+        assert snapshots == ([([{'id_str': '1'}], 1)] if pages else [])
+
+
+def test_frozen_empty_early_snapshot_still_checks_access_restrictions():
+    events = SearchEvents(None, SimpleNamespace(endpoint_keyword='SearchTimeline'), None, None)
+    events.searching = True
+    events.first_only = True
+    def response(code):
+        return {'method': 'Network.responseReceived', 'params': {
+            'requestId': 'r', 'response': {
+                'url': 'https://x.com/i/api/graphql/example/SearchTimeline', 'status': code}}}
+    events.handle(response(200))
+    events.handle(response(503))
+    assert not events.pending
+    for code, kind in ((401, SessionError), (403, AccessError), (429, AccessError)):
+        with pytest.raises(kind):
+            events.handle(response(code))

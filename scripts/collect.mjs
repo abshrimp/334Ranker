@@ -124,6 +124,7 @@ try {
     }
     if(status.code==='clock-error')metadata.clock={...metadata.clock,vm:{state:'unverified'}};
     if(status.code==='early-skipped')metadata.early={...metadata.early,state:'skipped',reason:status.detail??'unavailable'};
+    if(status.code==='early-partial')metadata.early={...metadata.early,reason:status.detail??'temporary-failure'};
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(now()));
     if(status.code==='page-open'){

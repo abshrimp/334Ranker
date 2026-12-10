@@ -72,10 +72,21 @@ def test_retry(tmp_path, error, attempts, success):
         assert sleep.await_count == attempts - 1
 
 
-def test_readme_response_example():
-    from pathlib import Path
-    text = (Path(__file__).resolve().parents[1] / 'README.md').read_text(encoding='utf-8')
-    example = json.loads(text.split('```json\n', 1)[1].split('```', 1)[0])[0]
+def test_full_response_fields():
+    # Stable fixture independent of README wording.
+    example = {
+        'id_str': '123', 'full_text': '334', 'retweeted': False,
+        'conversation_id_str': '123', 'display_text_range': [0, 3],
+        'is_quote_status': False, 'user_id_str': '456',
+        'favorite_count': 3, 'retweet_count': 2, 'reply_count': 1,
+        'quote_count': 0, 'bookmark_count': 4, 'views_count': '42',
+        'user_mentions': [{'screen_name': 'friend', 'name': 'Friend',
+                           'id_str': '789', 'indices': [0, 3]}],
+        'user': {'name': 'Example', 'screen_name': 'example',
+                 'avatar_image_url': 'https://example.test/avatar.png',
+                 'protected': False, 'profile_bio_description': 'Example bio',
+                 'followers': 12, 'following': 13, 'media_tweets': 14, 'tweets': 15},
+    }
     u = example['user']
     legacy = {k: v for k, v in example.items() if k not in ('user', 'views_count', 'user_mentions')}
     legacy['entities'] = {'user_mentions': example['user_mentions']}

@@ -24,7 +24,7 @@ test('failed fallback preserves partial rows and suppresses completion',async()=
  assert.equal(result.exhausted,false);assert.deepEqual(result.rows.map(x=>x.id),['1','2']);assert.ok(!JSON.stringify(result).includes('private secret'));
 });
 test('access restrictions or clock failure do not trigger fallback',async()=>{
- for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'challenge-error'},{kind:'clock-error'}]){
+ for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'session-error'},{kind:'challenge-error'},{kind:'clock-error'}]){
   const result=await searchWithFallback({browser:async()=>({...p([]),diagnostic}),android:async()=>{throw Error('not called')}});
   assert.equal(result.diagnostic,diagnostic);
  }

@@ -2,7 +2,7 @@ import {mergeSearchRows} from './early-search.mjs';
 import {AndroidSearchClient,androidCredentials} from './android-search.mjs';
 
 const empty=()=>({rows:[],pages:0,exhausted:false,reason:'search-not-finished'});
-const blocked=d=>[401,403,429].includes(d?.httpStatus)||['access-error','challenge-error','clock-error'].includes(d?.kind??d?.code);
+const blocked=d=>[401,403,429].includes(d?.httpStatus)||['session-error','access-error','challenge-error','clock-error'].includes(d?.kind??d?.code);
 export async function androidFallback(day,query,c,{onPage,env=process.env}={}){
  const client=new AndroidSearchClient(androidCredentials(env));
  return client.search(day,30,{query,count:30,timeoutMs:c.timeoutMs,readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,keepPartial:true,onPage});
