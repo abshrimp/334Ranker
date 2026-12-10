@@ -115,3 +115,72 @@ def test_late_early_slot_still_waits_for_final(monkeypatch):
     assert mod.run_search(cdp,config,on_status=lambda code,**kw:calls.append(('status',code)))==[]
     assert ('status','early-skipped') in calls
     assert calls.index(('wait',3000))<calls.index(('search','page-open'))
+
+
+@pytest.mark.parametrize('budget,expected', [(100, 2), (3, 1), (1, 0)])
+def test_scroll_search_respects_terminal_response_and_early_deadline(monkeypatch, budget, expected):
+    import x_search.cdp_collector as mod
+    clock = [0.0]
+    calls = []
+    class FakeCDP:
+        def call(self, method, params):
+            assert method == 'Input.dispatchMouseEvent'
+            calls.append(method)
+    class FakeEvents:
+        rows = {}
+        pending = {}
+        exhausted = False
+        def pump(self, seconds):
+            clock[0] += seconds
+            self.rows[str(len(calls))] = {}
+            self.exhausted = len(calls) == 2
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    config = SimpleNamespace(max_scroll=30, scroll_wait_ms=2000, scroll_px=3000)
+    events = FakeEvents()
+    mod.scroll_search(FakeCDP(), events, config, lambda *a, **kw: None, deadline=budget)
+    assert len(calls) == expected
+    assert clock[0] <= budget
+
+
+def test_run_search_emits_all_early_pages_before_final(monkeypatch):
+    import x_search.cdp_collector as mod
+    calls = []
+    class FakeCDP:
+        def call(self, method, params=None):
+            if method == 'Input.dispatchMouseEvent':
+                calls.append('scroll')
+            return {}
+    class FakeEvents:
+        def __init__(self, *args):
+            self.pages = 0
+            self.pending = {}
+            self.rows = {}
+            self.exhausted = False
+            self.main_frame = 'main'
+            self.phase = None
+        def pump(self, seconds):
+            if self.phase and not self.exhausted:
+                self.pages += 1
+                self.rows[str(self.pages)] = {'id_str': str(self.pages)}
+                self.exhausted = self.pages >= (3 if self.phase == 'early-page-open' else 1)
+    def start(cdp, events, config, status, code):
+        events.phase = code
+        calls.append(code)
+    monkeypatch.setattr(mod, 'SearchEvents', FakeEvents)
+    monkeypatch.setattr(mod, 'navigate', lambda *a: 'home')
+    monkeypatch.setattr(mod, 'signed_in', lambda *a: True)
+    monkeypatch.setattr(mod, 'wait_until', lambda events, at: calls.append(('wait', at)))
+    monkeypatch.setattr(mod, 'start_search', start)
+    monkeypatch.setattr(mod, 'now_ms', lambda: 1000)
+    config = SimpleNamespace(early_at_ms=1000, start_at_ms=60000, timeout_ms=100,
+                             initial_wait_ms=0, max_scroll=30, scroll_wait_ms=10,
+                             scroll_px=3000, response_timeout_ms=100)
+    snapshots = []
+    def early(rows, pages):
+        snapshots.append((rows, pages))
+        calls.append('early-captured')
+    result = mod.run_search(FakeCDP(), config, on_early=early)
+    assert snapshots == [([{'id_str': '1'}, {'id_str': '2'}, {'id_str': '3'}], 3)]
+    assert result == [{'id_str': '1'}]
+    assert calls.count('scroll') == 2
+    assert calls.index('early-captured') < calls.index(('wait', 60000)) < calls.index('page-open')
