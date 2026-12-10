@@ -69,7 +69,7 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | `--max-retries` | 2 | 追加試行回数 |
 | `--retry-base` / `--retry-max` | 2 / 15 | 再試行間隔（秒） |
 | `--start-at-ms` | 未指定 | 本検索開始時刻（UNIX ms） |
-| `--early-at-ms` | 未指定 | 速報開始時刻（UNIX ms、CDPのみ） |
+| `--early-at-ms` | 未指定 | 速報開始時刻（UNIX ms、CDPのみ、本検索直前までスクロール） |
 | `--output` | - | JSON 出力先 |
 | `--ranker` | false | NDJSON 連携モード |
 | `--verbose` | false | 詳細ログ |
