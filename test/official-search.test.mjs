@@ -51,7 +51,8 @@ test('paid supplement is off by default and handles short pages with next token'
 });
 test('page cap never reports partial official search as complete',async()=>{
  let calls=0;
- await assert.rejects(supplementOfficial(report,target,cutoff,{keyword:'334',top:1},{token:'dummy',fetcher:async()=>({ok:true,json:async()=>({meta:{result_count:0,next_token:String(++calls)}})})}),/page limit/);
+ const result=await supplementOfficial(report,target,cutoff,{keyword:'334',top:1},{token:'dummy',fetcher:async()=>({ok:true,json:async()=>({meta:{result_count:0,next_token:String(++calls)}})})});
+ assert.equal(result.exhausted,false);assert.match(result.reason,/page limit/);assert.equal(result.pages,3);
  assert.equal(calls,3);
 });
 
@@ -95,5 +96,20 @@ test('official success merges rows without changing primary completeness or quot
   assert.equal(combined.rows.length,2);
   assert.equal(combined.rows.find(r=>r.id==='1').earlyOnly,false);
   assert.equal(combined.rows.find(r=>r.id==='2').earlyOnly,true);
+ }
+});
+
+test('retain validated pages when a later page fails or contains invalid data',async()=>{
+ for(const later of [{ok:false,status:503},{ok:true,json:async()=>({data:[{id:id(200),author_id:'654',text:'334'},{id:'invalid',author_id:'999',text:'334'}],meta:{result_count:2}})}]){
+  let calls=0;
+  const result=await checkEarlyOfficial(report,target,cutoff,{keyword:'334'},{run:(...args)=>supplementOfficial(...args,{token:'dummy',fetcher:async()=>++calls===1?{ok:true,json:async()=>({data:[{id:id(100),author_id:'987',text:'334'}],meta:{result_count:1,next_token:'next'}})}:later})});
+  assert.equal(result.metadata.state,'partial');
+  assert.equal(result.metadata.pages,1);
+  assert.deepEqual(result.rows.map(r=>r.userId),['987']);
+  for(const exhausted of [true,false]){
+   const merged=applyOfficialSupplement({rows:[],exhausted},result);
+   assert.equal(merged.exhausted,exhausted);
+   assert.equal(merged.rows.length,1);
+  }
  }
 });

@@ -77,7 +77,7 @@ try {
   }
   let searchStarted=null;
   const preparationStarted=now();
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,rankingStatus:result.exhausted?'final':'provisional',stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
   console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
@@ -147,11 +147,12 @@ try {
     const official=await officialTask;
     metadata.official=official.metadata;
     combined=applyOfficialSupplement(combined,official);
-    if(official.metadata.state==='completed'){
+    if(['completed','partial'].includes(official.metadata.state)){
       const enriched=await enrichOfficialProfiles(combined.rows,c);
       combined={...combined,rows:enriched.rows};
       metadata.official.profiles=enriched.summary;
       console.log('[official] Profiles: '+enriched.summary.completed+'/'+enriched.summary.users+' | FxTwitter requests: '+enriched.summary.requested+' | Incomplete: '+enriched.summary.incomplete);
+      if(official.metadata.state==='partial')console.warn('[official] Partial supplement retained: '+official.metadata.reason);
       console.log('[official] Added: '+official.rows.length+' | Received: '+official.metadata.received+' | Pages: '+official.metadata.pages+' | Excluded: '+official.metadata.excluded+' | Unlisted: '+official.metadata.omitted);
     }else{
       console.warn('[official] Optional supplement failed; continuing with primary search: '+official.metadata.reason);

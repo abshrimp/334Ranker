@@ -3,9 +3,10 @@ import {publicationReason} from './publish.mjs';
 import {saveReport} from './report.mjs';
 import {publicationText,publicationDateAllowed} from './run-mode.mjs';
 import {localDay} from './timezone.mjs';
+import {checkPublicPost} from './post-availability.mjs';
 
 const blocked=status=>[401,403,429].includes(status);
-export async function publishWinners(c,report,publisher,{claimFn=claim,today=localDay(Date.now(),c.timezone),save=saveReport}={}){
+export async function publishWinners(c,report,publisher,{claimFn=claim,today=localDay(Date.now(),c.timezone),save=saveReport,checkPost=checkPublicPost}={}){
  if(!c.publish||!publicationDateAllowed(c,report,today)||report.paginationExhausted!==true||!report.ranking.some(r=>r.rank===1))return true;
  report.publication??={winner:'disabled',top:'disabled'};
  if(report.publication.winner!==undefined&&report.publication.winner!=='disabled')return true;
@@ -20,6 +21,14 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
   let stage='validate-winner';
   try{
    if(typeof item.userId!=='string'||!/^\d{1,30}$/.test(item.userId)||typeof item.sourcePostId!=='string'||!/^\d{1,30}$/.test(item.sourcePostId))throw Error('Invalid winner identifier');
+   // Early-only results may have disappeared before the final search. Keep the rank,
+   // but avoid claiming or quoting when the public lookup explicitly reports not found.
+   if(winners.find(r=>r.id===item.sourcePostId)?.earlyOnly){
+    let availability='unknown';
+    try{availability=await checkPost(item.sourcePostId,{timeoutMs:c.avatarTimeoutMs??5000});}catch{}
+    item.availability=availability;
+    if(availability==='unavailable'){item.state='skipped';item.reason='source-unavailable';await save(c,report);continue;}
+   }
    stage='claim';
    if(!await claimFn({...c,mode:report.mode??'live',claimScope:report.claimScope},report.day,'winner-'+item.userId,report.runId)){
     item.state='already-claimed';await save(c,report);continue;
@@ -40,8 +49,11 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
   await save(c,report);
  }
  const allPosted=batch.items.every(i=>i.state==='posted');
- batch.state=allPosted?'posted':batch.items.every(i=>i.state==='already-claimed')?'already-claimed':'review_required';
+ const unavailable=i=>i.state==='skipped'&&i.reason==='source-unavailable';
+ const resolved=batch.items.every(i=>i.state==='posted'||unavailable(i));
+ batch.state=allPosted?'posted':batch.items.every(unavailable)?'skipped':resolved?'partial':batch.items.every(i=>i.state==='already-claimed')?'already-claimed':'review_required';
+ if(batch.items.every(unavailable))batch.reason='source-unavailable';
  if(batch.items.length===1&&allPosted)batch.id=batch.items[0].id;
  await save(c,report);
- return allPosted;
+ return resolved;
 }

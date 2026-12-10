@@ -20,7 +20,7 @@ async function avatar(url,c){
 }
 export async function rankingModel(report,c,{avatars=true}={}){
  const rows=displayRows(report,c);
- return {title:`${c.topText.replaceAll('{top}',String(c.top))} (${report.day.replaceAll('-','/')})`,scale:c.scale,...layout,rows:await Promise.all(rows.map(async(r,i)=>({
+ return {title:`${report.paginationExhausted===false?'Provisional — ':''}${c.topText.replaceAll('{top}',String(c.top))} (${report.day.replaceAll('-','/')})`,scale:c.scale,...layout,rows:await Promise.all(rows.map(async(r,i)=>({
   rank:['🏆','🥈','🥉'][r.rank-1]??String(r.rank),medal:r.rank>=1&&r.rank<=3,
   name:r.displayName&&r.displayName!=='︎︎'?r.displayName:r.username??r.userId,
   username:/^[A-Za-z0-9_]{1,15}$/.test(r.username??'')?'@'+r.username:'—',

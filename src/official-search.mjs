@@ -62,6 +62,8 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
  const plan=officialPlan(report,target,cutoff,c);
  const rows=new Map(),tokens=new Set();
  let next=null,pages=0,received=0;
+ const summary=()=>({rows:[...rows.values()],pages,received,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary});
+ try{
  for(let i=0;i<(c.officialMaxPages??PAGE_LIMIT);i++){
   const url=new URL('https://api.x.com/2/tweets/search/recent');
   const params={query:plan.query,start_time:plan.startTime,end_time:plan.endTime,
@@ -78,23 +80,29 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
   }
   const data=body?.data??[];
   if(body?.errors?.length||!Array.isArray(data)||!Number.isSafeInteger(body?.meta?.result_count)||body.meta.result_count!==data.length||data.length>PAGE_SIZE)throw Error('Official search response incomplete');
-  pages++;received+=data.length;
+  // Validate the entire page before retaining any rows from it.
+  const pageRows=[];
   for(const post of data){
    if(!idValid(post?.id)||!idValid(post?.author_id)||typeof post.text!=='string')throw Error('Invalid official search post');
    if(plan.knownIds.has(post.author_id))continue;
    const elapsed=snowflake(post.id)-target;
    const text=post.note_tweet?.text??post.text;
    if(text!==c.keyword||elapsed<0||elapsed>plan.boundary)continue;
-   rows.set(post.id,{id:post.id,userId:post.author_id,text,retweet:false,username:null,displayName:null,avatar:null,source:'official'});
+   pageRows.push({id:post.id,userId:post.author_id,text,retweet:false,username:null,displayName:null,avatar:null,source:'official'});
   }
+  for(const row of pageRows)rows.set(row.id,row);
+  pages++;received+=data.length;
   const cursor=body.meta.next_token;
   if(cursor===undefined||cursor===null){
-   return {rows:[...rows.values()],pages,received,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary};
+   return {...summary(),exhausted:true};
   }
   if(typeof cursor!=='string'||!cursor||tokens.has(cursor))throw Error('Invalid official search pagination');
   tokens.add(cursor);next=cursor;
  }
  throw Error('Official search page limit reached before completion');
+ }catch(e){
+  return {...summary(),exhausted:false,reason:e instanceof Error?e.message:'Official search failed'};
+ }
 }
 
 
@@ -104,8 +112,8 @@ export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{
  const end=Math.floor(target/1000)*1000+1000;
  try{
   await wait(end+INDEX_DELAY_MS);
-  const {rows,...summary}=await run(report,target,cutoff,c);
-  return {rows,metadata:{state:'completed',added:rows.length,...summary}};
+  const {rows,exhausted=true,...summary}=await run(report,target,cutoff,c);
+  return {rows,metadata:{state:exhausted?'completed':summary.pages>0?'partial':'failed',added:rows.length,...summary}};
  }catch(e){
   return {rows:[],metadata:{state:'failed',reason:e instanceof Error?e.message:'Official search failed'}};
  }
@@ -113,6 +121,6 @@ export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{
 
 // Supplementation is optional: only the primary final search determines completeness.
 export function applyOfficialSupplement(primary,official){
- if(official.metadata.state!=='completed')return primary;
+ if(!['completed','partial'].includes(official.metadata.state))return primary;
  return {...primary,rows:mergeSearchRows(official.rows,primary.rows)};
 }
