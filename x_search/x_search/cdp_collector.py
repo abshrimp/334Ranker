@@ -238,6 +238,21 @@ def start_search(cdp, events, config, status, code):
         raise ResponseError('Search navigation did not return a document loader')
 
 
+def scroll_search(cdp, events, config, status, deadline=None):
+    """Use the same pagination and terminal-response rule in both phases."""
+    for i in range(config.max_scroll):
+        if events.exhausted and not events.pending:
+            break
+        wait = config.scroll_wait_ms / 1000
+        if deadline is not None and time.monotonic() + wait >= deadline:
+            break
+        cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
+        if deadline is not None:
+            wait = min(wait, max(0, deadline - time.monotonic()))
+        events.pump(wait)
+        status('scroll', current=i+1, total=config.max_scroll, count=len(events.rows))
+
+
 def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     status = on_status or (lambda *a, **kw: None)
     for domain in ('Page', 'Network', 'Runtime'):
@@ -261,17 +276,23 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             wait_until(events, config.early_at_ms)
             if not signed_in(cdp):
                 raise SessionError('Session no longer confirmed')
-            events.first_only = True
             start_search(cdp, events, config, status, 'early-page-open')
-            # Bound the snapshot to the first complete response and leave time for final navigation.
-            end = min(time.monotonic()+config.response_timeout_ms/1000,
-                      time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000))
+            # Stop early pagination before the scheduled final navigation.
+            deadline = time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000)
+            end = min(time.monotonic()+config.response_timeout_ms/1000, deadline)
             while not events.pages and time.monotonic()<end:
                 events.pump(min(0.25,max(0,end-time.monotonic())))
             if not events.pages:
                 raise ResponseError('Early search did not return a confirmed response')
+            scroll_search(cdp, events, config, status, deadline)
+            while events.pending and time.monotonic()<deadline:
+                events.pump(min(0.25,max(0,deadline-time.monotonic())))
+            # Freeze the completed snapshot. Keep observing HTTP restrictions while
+            # waiting for the final navigation, but do not collect late responses.
+            events.first_only = True
+            events.pending.clear()
             if on_early:
-                on_early(list(events.rows.values()))
+                on_early(list(events.rows.values()), events.pages)
     # Even if startup missed the early slot, never start final search before its scheduled time.
     if config.start_at_ms and config.start_at_ms > now_ms():
         status('waiting-for-start')
@@ -284,12 +305,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final.main_frame = events.main_frame
     start_search(cdp, final, config, status, 'page-open')
     final.pump(config.initial_wait_ms/1000)
-    for i in range(config.max_scroll):
-        if final.exhausted and not final.pending:
-            break
-        cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
-        final.pump(config.scroll_wait_ms/1000)
-        status('scroll', current=i+1, total=config.max_scroll, count=len(final.rows))
+    scroll_search(cdp, final, config, status)
     end = time.monotonic()+config.response_timeout_ms/1000
     while final.pending and time.monotonic()<end:
         final.pump(0.25)
