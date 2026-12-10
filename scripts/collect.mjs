@@ -8,6 +8,7 @@ import {searchBackend} from '../src/x-search-ssh.mjs';
 import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
+import {supplementOfficial} from '../src/official-search.mjs';
 import {Publisher} from '../src/publish.mjs';
 import {saveReport} from '../src/report.mjs';
 import {finalize} from '../src/finalize.mjs';
@@ -131,14 +132,28 @@ try {
     if(state==='started'){metadata.source='android-fallback';metadata.operation='SearchTimelineQuery';}
     console.log('[fallback] Android: '+state+(reason?' ('+reason+')':''));
   }});
-  const combined=withEarly(result);
+  let combined=withEarly(result);
   if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
   else if(earlyAt!==null&&metadata.early.state!=='skipped')metadata.early.state='failed';
+  if(c.officialSearch&&result.exhausted){
+    metadata.official={state:'checking'};
+    report=makeReport({...combined,exhausted:false,reason:'official-search-pending'});
+    await saveReport(c,report);
+    try{
+      const {rows,...summary}=await supplementOfficial(report,target,cutoff,c);
+      combined={...combined,rows:[...combined.rows,...rows]};
+      metadata.official={state:'completed',added:rows.length,...summary};
+      console.log('[official] Added: '+rows.length+' | Received: '+summary.received+' | Excluded users: '+summary.excluded+' | Unlisted users: '+summary.omitted);
+    }catch(e){
+      metadata.official={state:'failed',reason:e.message};
+      combined={...combined,exhausted:false,reason:'official-search-incomplete'};
+    }
+  }
   report=makeReport(combined);
   await saveReport(c,report);
-  if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  if(!combined.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(combined.reason??'unknown')+'; pages: '+combined.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
+  console.log('[search] '+(combined.exhausted?'Finished':'Incomplete')+' | Responses: '+combined.pages+' | Collected: '+combined.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
   console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}

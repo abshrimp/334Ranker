@@ -267,3 +267,7 @@ node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 ## ライセンス
 
 [MIT License](LICENSE)
+
+### 公式APIによる上位補完（任意・有料）
+
+`X_OFFICIAL_SEARCH_ENABLED=true`（Variables）と `X_BEARER_TOKEN`（Secrets）を設定すると、ブラウザ検索の正常終了後に Recent Search を実行します。暫定TOP_Nの最終記録を含む秒まで（TOP_N未満は対象期間全体）を検索し、取得済み参加者は短い有効な識別子（同長ならユーザーID）で `-from:` 除外します。512文字に収まらないユーザーもレスポンス取得後にIDで除外します。ページは30件・最大3ページ、追加のユーザー情報取得や自動リトライは行いません。公式API補完に失敗した場合はランキングを公開しません。既定は無効です。公式APIのみで取得した参加者の名前・アイコンは未取得のためID表示となります。補完範囲外の投稿・フライングは再検証しません。
