@@ -96,7 +96,7 @@ try {
     metadata.early={...metadata.early,state:'captured',pages:p.pages,rows:p.rows.length};
     report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'awaiting-final-search'}));
     await saveReport(c,report);
-    console.log('[early] Captured: '+earlyRows.length);
+    console.log('[early] Captured: '+earlyRows.length+' | Responses: '+p.pages+' | Eligible: '+report.validPosts);
   },onStatus:async(message,status)=>{
     onStatus(status);
     if(status.code==='early-page-open'){
