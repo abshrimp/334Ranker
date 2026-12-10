@@ -8,7 +8,7 @@ export async function androidFallback(day,query,c,{onPage,env=process.env}={}){
  return client.search(day,30,{query,count:30,timeoutMs:c.timeoutMs,readAttempts:c.readAttempts,retryBaseMs:c.retryBaseMs,retryMaxDelayMs:c.retryMaxDelayMs,keepPartial:true,onPage});
 }
 // A complete browser result (even zero posts) never triggers a second search.
-// Keep prior rows for diagnostics/statistics, but never quote unconfirmed winners.
+// Keep prior rows for ranking, but require a complete final search before publication.
 export async function searchWithFallback({browser,android,onPage=async()=>{},onFallback=async()=>{}}){
  let last=empty(),browserResult,terminalStatus;
  try{
