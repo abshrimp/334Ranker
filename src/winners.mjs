@@ -28,7 +28,10 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
    stage='save-reservation';
    item.state='reserved';await save(c,report);
    stage='quote';
-   item.id=await publisher.quote(publicationText(c,c.winnerText),item.sourcePostId);
+   const winner=winners.find(r=>r.id===item.sourcePostId);
+   const username=winner?.username||item.userId;
+   const text=c.winnerText.replace(/\{(date|username)\}/g,(_,key)=>key==='date'?report.day:username);
+   item.id=await publisher.quote(publicationText(c,text),item.sourcePostId);
    item.state='posted';
   }catch(err){
    item.state='review_required';

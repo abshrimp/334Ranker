@@ -170,7 +170,7 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 
 | Variable | 既定値 |
 | --- | --- |
-| `WINNER_TEXT` | Today's winner |
+| `WINNER_TEXT` | Today's winner ({date}) @{username} |
 | `TOP_TEXT` | Today's top {top} |
 | `TEST_POST_PREFIX` | [TEST] |
 | `OBSERVATION_BEFORE_SECONDS` | 120（0で無効） |
