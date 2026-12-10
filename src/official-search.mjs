@@ -1,4 +1,5 @@
 import {snowflake} from './collector.mjs';
+import {mergeSearchRows} from './early-search.mjs';
 
 const idValid=x=>typeof x==='string'&&/^[1-9][0-9]{0,19}$/.test(x);
 const nameValid=x=>typeof x==='string'&&/^[A-Za-z0-9_]{1,15}$/.test(x)&&!/^[0-9]+$/.test(x);
@@ -108,4 +109,10 @@ export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{
  }catch(e){
   return {rows:[],metadata:{state:'failed',reason:e instanceof Error?e.message:'Official search failed'}};
  }
+}
+
+// Supplementation is optional: only the primary final search determines completeness.
+export function applyOfficialSupplement(primary,official){
+ if(official.metadata.state!=='completed')return primary;
+ return {...primary,rows:mergeSearchRows(official.rows,primary.rows)};
 }

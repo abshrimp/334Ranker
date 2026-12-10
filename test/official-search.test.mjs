@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildExclusionQuery,exclusionIdentifier,officialPlan,supplementOfficial,checkEarlyOfficial} from '../src/official-search.mjs';
+import {buildExclusionQuery,exclusionIdentifier,officialPlan,supplementOfficial,checkEarlyOfficial,applyOfficialSupplement} from '../src/official-search.mjs';
 import {settings} from '../src/settings.mjs';
 import {EPOCH} from '../src/collector.mjs';
 
@@ -76,4 +76,24 @@ test('configured cap permits pagination beyond three pages',async()=>{
  const result=await supplementOfficial(report,target,cutoff,{keyword:'334',officialMaxPages:5},{token:'dummy',fetcher:async()=>({ok:true,json:async()=>({meta:{result_count:0,...(++calls<5?{next_token:String(calls)}:{})}})})});
  assert.equal(result.pages,5);
  assert.equal(settings({X_OFFICIAL_SEARCH_MAX_PAGES:'5'}).officialMaxPages,5);
+});
+
+test('optional official failure leaves primary completion, rows and reason unchanged',()=>{
+ const failed={rows:[],metadata:{state:'failed',reason:'HTTP 503'}};
+ for(const exhausted of [true,false]){
+  const primary={rows:[{id:'1',userId:'123'}],pages:1,exhausted,reason:exhausted?null:'page-cap'};
+  assert.equal(applyOfficialSupplement(primary,failed),primary);
+ }
+});
+test('official success merges rows without changing primary completeness or quote safeguard',()=>{
+ const official={rows:[{id:'1',userId:'123',source:'official'},{id:'2',userId:'456',source:'official'}],metadata:{state:'completed'}};
+ for(const exhausted of [true,false]){
+  const primary={rows:[{id:'1',userId:'123',username:'example'}],pages:1,exhausted,reason:exhausted?null:'page-cap'};
+  const combined=applyOfficialSupplement(primary,official);
+  assert.equal(combined.exhausted,exhausted);
+  assert.equal(combined.reason,primary.reason);
+  assert.equal(combined.rows.length,2);
+  assert.equal(combined.rows.find(r=>r.id==='1').earlyOnly,false);
+  assert.equal(combined.rows.find(r=>r.id==='2').earlyOnly,true);
+ }
 });
