@@ -75,6 +75,7 @@ export class Publisher {
  async post(text,mediaId=null,twitterMetadata=null){
   await this.checkChannel();
   const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false,...(twitterMetadata?{metadata:{twitter:twitterMetadata}}:{})};
+  console.log('[publish] Buffer create-post | '+(twitterMetadata?'quote':mediaId?'image':'text'));
   const data=await this.graphql('mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { '+fields+' } } ... on MutationError { message } } }',{input},{stage:'create-post'});
   let post=data.createPost?.post;
   const bufferId=post?.id;
@@ -85,6 +86,7 @@ export class Publisher {
   // Buffer's creation response is not proof of delivery. Query only; never replay creation.
   try{
    for(let i=0;i<=5;i++){
+    console.log('[publish] Buffer delivery check '+(i+1)+'/6 | '+(['sent','error','draft','needs_approval','pending','scheduled','sending'].includes(post?.status)?post.status:'unconfirmed'));
     if(post?.status==='sent'){
      const id=postId(post.externalLink);if(id)return id;
     }

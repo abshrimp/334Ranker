@@ -102,7 +102,7 @@ test('official success merges rows without changing primary completeness or quot
 test('retain validated pages when a later page fails or contains invalid data',async()=>{
  for(const later of [{ok:false,status:503},{ok:true,json:async()=>({data:[{id:id(200),author_id:'654',text:'334'},{id:'invalid',author_id:'999',text:'334'}],meta:{result_count:2}})}]){
   let calls=0;
-  const result=await checkEarlyOfficial(report,target,cutoff,{keyword:'334'},{run:(...args)=>supplementOfficial(...args,{token:'dummy',fetcher:async()=>++calls===1?{ok:true,json:async()=>({data:[{id:id(100),author_id:'987',text:'334'}],meta:{result_count:1,next_token:'next'}})}:later})});
+  const result=await checkEarlyOfficial(report,target,cutoff,{keyword:'334'},{run:(snapshot,at,end,config)=>supplementOfficial(snapshot,at,end,{...config,readAttempts:1},{token:'dummy',fetcher:async()=>++calls===1?{ok:true,json:async()=>({data:[{id:id(100),author_id:'987',text:'334'}],meta:{result_count:1,next_token:'next'}})}:later})});
   assert.equal(result.metadata.state,'partial');
   assert.equal(result.metadata.pages,1);
   assert.deepEqual(result.rows.map(r=>r.userId),['987']);
@@ -111,5 +111,27 @@ test('retain validated pages when a later page fails or contains invalid data',a
    assert.equal(merged.exhausted,exhausted);
    assert.equal(merged.rows.length,1);
   }
+ }
+});
+
+test('retry transient official read on same page, retain counts and never expose token',async()=>{
+ const calls=[],logs=[],delays=[];
+ const result=await supplementOfficial(report,target,cutoff,{keyword:'334',readAttempts:3},{token:'secret-test-token',wait:async ms=>delays.push(ms),log:m=>logs.push(m),fetcher:async url=>{
+  calls.push(url.href);
+  if(calls.length===1)return {ok:false,status:503,headers:{get:()=>null}};
+  if(calls.length===2)throw new TypeError('private detail');
+  return {ok:true,status:200,json:async()=>({data:[{id:id(123),author_id:'987',text:'334'}],meta:{result_count:1}})};
+ }});
+ assert.equal(result.exhausted,true);
+ assert.equal(result.requests,3);assert.equal(result.pages,1);assert.equal(result.rows.length,1);
+ assert.equal(new Set(calls).size,1);assert.deepEqual(delays,[1000,2000]);
+ assert.ok(logs.some(m=>m.includes('HTTP 503')));assert.ok(logs.some(m=>m.includes('retry 3/3')));
+ assert.ok(!logs.join(' ').includes('secret-test-token'));assert.ok(!logs.join(' ').includes('private detail'));
+});
+test('official access, quota and invalid-request responses are not retried',async()=>{
+ for(const status of [400,401,402,403,429]){
+  let calls=0;
+  const result=await supplementOfficial(report,target,cutoff,{keyword:'334',readAttempts:3},{token:'dummy',wait:async()=>assert.fail('must not retry'),fetcher:async()=>{calls++;return {ok:false,status};}});
+  assert.equal(calls,1);assert.equal(result.exhausted,false);assert.equal(result.requests,1);assert.equal(result.pages,0);
  }
 });

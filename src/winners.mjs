@@ -11,6 +11,7 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
  if(report.publication.winner!==undefined&&report.publication.winner!=='disabled')return true;
  // Every ranked first-place post is eligible, regardless of collection source.
  const winners=report.ranking.filter(r=>r.rank===1);
+ console.log('[winner] Eligible: '+winners.length);
  const batch={state:'reserved',items:winners.map(r=>({userId:r.userId,sourcePostId:r.id,state:'pending'}))};
  report.publication.winner=batch;
  await save(c,report);
@@ -27,11 +28,13 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
    stage='save-reservation';
    item.state='reserved';await save(c,report);
    stage='quote';
+   console.log('[winner] Posting '+item.sourcePostId);
    const winner=winners.find(r=>r.id===item.sourcePostId);
    const username=winner?.username||item.userId;
    const text=c.winnerText.replace(/\{(date|username)\}/g,(_,key)=>key==='date'?report.day:username);
    item.id=await publisher.quote(publicationText(c,text),item.sourcePostId);
    item.state='posted';
+   console.log('[winner] Posted '+item.sourcePostId+' | X post: '+item.id);
   }catch(err){
    item.state='review_required';
    item.stage=err.stage??stage;

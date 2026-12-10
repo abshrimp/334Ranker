@@ -1,5 +1,6 @@
 import {snowflake} from './collector.mjs';
 import {mergeSearchRows} from './early-search.mjs';
+import {retry,retryAfterMs} from './retry.mjs';
 
 const idValid=x=>typeof x==='string'&&/^[1-9][0-9]{0,19}$/.test(x);
 const nameValid=x=>typeof x==='string'&&/^[A-Za-z0-9_]{1,15}$/.test(x)&&!/^[0-9]+$/.test(x);
@@ -56,28 +57,49 @@ export function officialPlan(report,target,cutoff,c){
   endTime:new Date(end).toISOString().replace('.000Z','Z'),boundary};
 }
 
-// Only public posts; no user expansions or automatic paid retries.
-export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch}={}){
+// Public posts only. Retry transient read failures, never access restrictions.
+export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch,wait,log=()=>{}}={}){
  if(!token)throw Error('Missing X_BEARER_TOKEN for official supplement');
  const plan=officialPlan(report,target,cutoff,c);
  const rows=new Map(),tokens=new Set();
- let next=null,pages=0,received=0;
- const summary=()=>({rows:[...rows.values()],pages,received,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary});
+ let next=null,pages=0,received=0,requests=0;
+ const attempts=c.readAttempts??3,limit=c.officialMaxPages??PAGE_LIMIT;
+ log(`Plan: ${plan.startTime} – ${plan.endTime} | known users: ${plan.knownIds.size} | excluded: ${plan.excluded.length} | unlisted: ${plan.omitted} | query length: ${size(plan.query)} | page cap: ${limit} | attempts/page: ${attempts}`);
+ const summary=()=>({rows:[...rows.values()],pages,received,requests,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary});
  try{
- for(let i=0;i<(c.officialMaxPages??PAGE_LIMIT);i++){
+ for(let i=0;i<limit;i++){
   const url=new URL('https://api.x.com/2/tweets/search/recent');
   const params={query:plan.query,start_time:plan.startTime,end_time:plan.endTime,
     'tweet.fields':'author_id,created_at,note_tweet',max_results:String(PAGE_SIZE),sort_order:'recency'};
   if(next)params.next_token=next;
   url.search=new URLSearchParams(params).toString();
-  let response,body;
-  try{
-   response=await fetcher(url,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(c.timeoutMs??20000)});
-   if(!response.ok)throw Error('HTTP '+response.status);
-   body=await response.json();
-  }catch(e){
-   throw Error(response&&!response.ok?'Official search HTTP '+response.status:'Official search request failed');
-  }
+  const body=await retry(async attempt=>{
+   requests++;
+   log(`Page ${i+1}/${limit} | attempt ${attempt}/${attempts}`);
+   let response;
+   try{
+    response=await fetcher(url,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(c.timeoutMs??20000)});
+   }catch(e){
+    const transient=e instanceof TypeError||['AbortError','TimeoutError'].includes(e?.name);
+    const failure=Error(e?.name==='TimeoutError'||e?.name==='AbortError'?'Official search timed out':'Official search request failed');
+    failure.transient=transient;
+    throw failure;
+   }
+   log(`Page ${i+1} | HTTP ${response.status??(response.ok?200:'unknown')}`);
+   if(!response.ok){
+    const error=Error('Official search HTTP '+response.status);
+    error.status=response.status;
+    error.retryAfter=retryAfterMs(response.headers?.get?.('retry-after'));
+    throw error;
+   }
+   try{return await response.json();}catch(e){
+    const error=Error('Official search response read failed');
+    error.transient=e instanceof TypeError||['AbortError','TimeoutError'].includes(e?.name);
+    throw error;
+   }
+  },{attempts,baseMs:c.retryBaseMs??1000,maxDelayMs:c.retryMaxDelayMs??10000,wait,
+   shouldRetry:e=>e.transient===true||[500,502,503,504].includes(e.status),
+   onRetry:(attempt,ms)=>log(`Page ${i+1} | retry ${attempt+1}/${attempts} in ${ms} ms`)});
   const data=body?.data??[];
   if(body?.errors?.length||!Array.isArray(data)||!Number.isSafeInteger(body?.meta?.result_count)||body.meta.result_count!==data.length||data.length>PAGE_SIZE)throw Error('Official search response incomplete');
   // Validate the entire page before retaining any rows from it.
@@ -93,7 +115,9 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
   for(const row of pageRows)rows.set(row.id,row);
   pages++;received+=data.length;
   const cursor=body.meta.next_token;
+  log(`Page ${i+1} validated | received: ${data.length} | eligible: ${pageRows.length} | total unique: ${rows.size} | next page: ${cursor!=null?'yes':'no'}`);
   if(cursor===undefined||cursor===null){
+   log(`Completed | pages: ${pages} | requests: ${requests} | retained: ${rows.size}`);
    return {...summary(),exhausted:true};
   }
   if(typeof cursor!=='string'||!cursor||tokens.has(cursor))throw Error('Invalid official search pagination');
@@ -101,21 +125,27 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
  }
  throw Error('Official search page limit reached before completion');
  }catch(e){
-  return {...summary(),exhausted:false,reason:e instanceof Error?e.message:'Official search failed'};
+  const reason=e instanceof Error?e.message:'Official search failed';
+  log(`Stopped | ${reason} | validated pages: ${pages} | requests: ${requests} | retained: ${rows.size}`);
+  return {...summary(),exhausted:false,reason};
  }
 }
 
 
 // Launch only after the early snapshot, without blocking the final browser schedule.
 // Allow time for the recent search index to settle and for the end_time to be in the past.
-export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{},run=supplementOfficial}={}){
+export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{},run=supplementOfficial,log=()=>{}}={}){
  const end=Math.floor(target/1000)*1000+1000;
  try{
+  log('Index wait until '+new Date(end+INDEX_DELAY_MS).toISOString());
   await wait(end+INDEX_DELAY_MS);
-  const {rows,exhausted=true,...summary}=await run(report,target,cutoff,c);
+  log('Starting official supplement');
+  const {rows,exhausted=true,...summary}=await run(report,target,cutoff,c,{log});
   return {rows,metadata:{state:exhausted?'completed':summary.pages>0?'partial':'failed',added:rows.length,...summary}};
  }catch(e){
-  return {rows:[],metadata:{state:'failed',reason:e instanceof Error?e.message:'Official search failed'}};
+  const reason=e instanceof Error?e.message:'Official search failed';
+  log('Supplement failed: '+reason);
+  return {rows:[],metadata:{state:'failed',reason}};
  }
 }
 

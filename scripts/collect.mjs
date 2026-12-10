@@ -88,6 +88,8 @@ try {
   let earlyRows=[],officialTask=null;
   metadata.official={state:'skipped',reason:c.officialSearch?'no-early-snapshot':'disabled'};
   metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
+  console.log('[early] State: '+metadata.early.state+(metadata.early.reason?' | '+metadata.early.reason:''));
+  console.log('[official] State: '+metadata.official.state+' | '+metadata.official.reason);
   const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
   const query=liveQuery(target,c);
   const checkpoint=async p=>{
@@ -103,7 +105,7 @@ try {
     if(c.officialSearch){
       metadata.official={state:'checking'};
       const snapshot=report;
-      officialTask=checkEarlyOfficial(snapshot,target,cutoff,c,{wait:correctedWait});
+      officialTask=checkEarlyOfficial(snapshot,target,cutoff,c,{wait:correctedWait,log:message=>console.log('[official] '+message)});
       console.log('[official] Early supplement scheduled');
     }
   },onStatus:async(message,status)=>{
@@ -140,15 +142,19 @@ try {
     if(state==='started'){metadata.source='android-fallback';metadata.operation='SearchTimelineQuery';}
     console.log('[fallback] Android: '+state+(reason?' ('+reason+')':''));
   }});
+  console.log('[search] Primary result: '+(result.exhausted?'complete':'incomplete')+' | Pages: '+result.pages+' | Rows: '+result.rows.length+' | Reason: '+(result.reason??'none'));
   let combined=withEarly(result);
+  console.log('[merge] Early: '+earlyRows.length+' | Primary: '+result.rows.length+' | Unique: '+combined.rows.length);
   if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
   else if(earlyAt!==null&&metadata.early.state!=='skipped')metadata.early.state='failed';
   if(officialTask){
+    console.log('[official] Awaiting supplement result');
     const official=await officialTask;
     metadata.official=official.metadata;
     combined=applyOfficialSupplement(combined,official);
     if(['completed','partial'].includes(official.metadata.state)){
-      const enriched=await enrichOfficialProfiles(combined.rows,c);
+      console.log('[merge] Including official rows: '+official.rows.length+' | Unique: '+combined.rows.length);
+      const enriched=await enrichOfficialProfiles(combined.rows,c,{log:message=>console.log('[profiles] '+message)});
       combined={...combined,rows:enriched.rows};
       metadata.official.profiles=enriched.summary;
       console.log('[official] Profiles: '+enriched.summary.completed+'/'+enriched.summary.users+' | FxTwitter requests: '+enriched.summary.requested+' | Incomplete: '+enriched.summary.incomplete);
@@ -158,8 +164,10 @@ try {
       console.warn('[official] Optional supplement failed; continuing with primary search: '+official.metadata.reason);
     }
   }
+  console.log('[ranking] Building '+(combined.exhausted?'final':'provisional')+' report');
   report=makeReport(combined);
   await saveReport(c,report);
+  console.log('[ranking] JSON/CSV saved');
   if(!combined.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(combined.reason??'unknown')+'; pages: '+combined.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
   console.log('[search] '+(combined.exhausted?'Finished':'Incomplete')+' | Responses: '+combined.pages+' | Collected: '+combined.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));

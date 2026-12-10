@@ -33,7 +33,7 @@ export async function fetchPublicProfile(userId,{fetcher=fetch,timeoutMs=5000}={
 
 // Only official-source participants need enrichment. Reuse VM fields by stable user ID,
 // deduplicate profile requests, and leave rank/time/early-only status unchanged.
-export async function enrichOfficialProfiles(rows,c,{lookup=fetchPublicProfile}={}){
+export async function enrichOfficialProfiles(rows,c,{lookup=fetchPublicProfile,log=()=>{}}={}){
  const profiles=new Map(),targets=new Set();
  for(const row of rows){
   if(!validId(row.userId))continue;
@@ -53,6 +53,7 @@ export async function enrichOfficialProfiles(rows,c,{lookup=fetchPublicProfile}=
   if(complete(existing.get(id)))summary.reused++;
   else pending.push(id);
  }
+ log(`Users: ${targets.size} | reused: ${summary.reused} | public lookups: ${pending.length}`);
  // Bounded concurrency; no automatic retries or paid user expansion.
  for(let i=0;i<pending.length;i+=3){
   await Promise.all(pending.slice(i,i+3).map(async id=>{
@@ -62,10 +63,12 @@ export async function enrichOfficialProfiles(rows,c,{lookup=fetchPublicProfile}=
    const fields=fill(existing.get(id),profileFields(remote??{}));
    existing.set(id,fields);
   }));
+  log(`Lookups finished: ${summary.requested}/${pending.length}`);
  }
  for(const id of targets){
   if(complete(existing.get(id)))summary.completed++;
   else summary.incomplete++;
  }
+ log(`Completed: ${summary.completed}/${summary.users} | incomplete: ${summary.incomplete}`);
  return {rows:rows.map(row=>row.source==='official'&&existing.has(row.userId)?{...row,...fill(profileFields(row),existing.get(row.userId))}:row),summary};
 }
