@@ -47,3 +47,10 @@ test('official winner does not bypass primary completion gate',async()=>{
  assert.deepEqual(r.claims,[]);
 });
 
+
+test('winner text expands date and username; missing username uses stable ID',async()=>{
+ const report={day,runId:'mock',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'11',username:'alice'},{rank:1,id:'2',userId:'22'}],publication:{winner:'disabled',top:'disabled'}};
+ const sent=[];
+ const ok=await publishWinners({...c,winnerText:'Winner ({date}) @{username}'},report,{quote:async(text,id)=>{sent.push([text,id]);return id;}},{today:day,claimFn:async()=>true,save:async()=>{}});
+ assert.equal(ok,true);assert.deepEqual(sent,[['Winner ('+day+') @alice','1'],['Winner ('+day+') @22','2']]);
+});

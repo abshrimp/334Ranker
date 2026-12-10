@@ -67,7 +67,7 @@ env:
   RENDER_TIMEOUT_MS: ${{ vars.RENDER_TIMEOUT_MS || '120000' }}
   SETUP_ATTEMPTS: ${{ vars.SETUP_ATTEMPTS || '3' }}
   RESULT_SERVER_URL: ${{ secrets.RESULT_SERVER_URL }}
-  WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner' }}
+  WINNER_TEXT: ${{ vars.WINNER_TEXT || 'Today''s winner ({date})' }}
   TOP_TEXT: ${{ vars.TOP_TEXT || 'Today''s top {top}' }}
   OBSERVATION_BEFORE_SECONDS: ${{ vars.OBSERVATION_BEFORE_SECONDS || '120' }}
   OBSERVATION_TEXT: ${{ vars.OBSERVATION_TEXT || '334観測中 ({date})' }}

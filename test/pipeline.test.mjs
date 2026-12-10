@@ -58,7 +58,7 @@ test('all tied winners are quoted while image rendering proceeds, then final sna
   renderFn:async()=>{releaseQuote();await quoted;return {data:Buffer.from('sample'),png:'test'};},
   deliverFn:async(_,r)=>{assert.deepEqual(r.publication.winner.items.map(i=>i.id),['101','102']);assert.equal(r.publication.top.id,'99');}
  });
- assert.equal(result.failed,false);assert.deepEqual(claims,['winner-1','winner-2','top']);assert.deepEqual(quotes,[["Today's winner",'1'],["Today's winner",'2']]);
+ assert.equal(result.failed,false);assert.deepEqual(claims,['winner-1','winner-2','top']);assert.deepEqual(quotes,[["Today's winner ("+day+")",'1'],["Today's winner ("+day+")",'2']]);
 }));
 test('duplicate individual winner is skipped; rate limit stops later quotes and image mutation',()=>withDir(async c=>{
  const report=sample();report.mode='live';report.publication.winner='disabled';
