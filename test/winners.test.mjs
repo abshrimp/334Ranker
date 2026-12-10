@@ -24,15 +24,22 @@ test('official-only winner can be quoted even if absent from final browser searc
  assert.equal(r.report.publication.winner.state,'posted');
  assert.equal(r.ok,true);
 });
-test('official and primary tied winners are quoted, browser-only early winner is not',async()=>{
+test('all tied winners are quoted regardless of collection source',async()=>{
  const official=row('1',5,{source:'official'}),final=row('2',5),early=row('3',5,{earlyOnly:true});
  const r=await run({rows:[final,early],exhausted:true},{rows:[official],metadata:{state:'completed'}});
- assert.deepEqual(r.quotes,[official.id,final.id]);
+ assert.deepEqual(r.quotes,[official.id,final.id,early.id]);
 });
-test('browser-only early winner retains deletion safeguard',async()=>{
- const r=await run({rows:[row('1',5,{earlyOnly:true}),row('2',10)],exhausted:true},{rows:[],metadata:{state:'completed'}});
+test('browser-only early winner is quoted even without official supplementation',async()=>{
+ const winner=row('1',5,{earlyOnly:true});
+ const r=await run({rows:[winner,row('2',10)],exhausted:true},{rows:[],metadata:{state:'failed'}});
+ assert.deepEqual(r.quotes,[winner.id]);
+ assert.deepEqual(r.claims,['winner-1']);
+ assert.equal(r.report.publication.winner.state,'posted');
+});
+test('early-only winner does not bypass primary completion gate',async()=>{
+ const r=await run({rows:[row('1',5,{earlyOnly:true})],exhausted:false},{rows:[],metadata:{state:'failed'}});
  assert.deepEqual(r.quotes,[]);
- assert.equal(r.report.publication.winner.reason,'early-only-winners');
+ assert.deepEqual(r.claims,[]);
 });
 test('official winner does not bypass primary completion gate',async()=>{
  const r=await run({rows:[],exhausted:false},{rows:[row('1',5,{source:'official'})],metadata:{state:'completed'}});
