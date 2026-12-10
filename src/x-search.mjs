@@ -77,7 +77,7 @@ export async function searchX(query,c,{onPage,onEarly,onStatus=message=>console.
     continue;
    }
    if(event?.type==='early'){
-    if(earlyAtMs===null||earlySeen||finalStarted||!Number.isSafeInteger(event.pages)||event.pages!==1)throw Error('Invalid early snapshot event');
+    if(earlyAtMs===null||earlySeen||finalStarted||!Number.isSafeInteger(event.pages)||event.pages<1)throw Error('Invalid early snapshot event');
     earlySeen=true;
     if(onEarly)await onEarly({rows:toRankingRows(event.tweets),pages:event.pages});
     continue;
