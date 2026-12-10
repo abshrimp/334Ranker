@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
+from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
 def check_status(status, headers=None):
@@ -284,11 +284,13 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final.main_frame = events.main_frame
     start_search(cdp, final, config, status, 'page-open')
     final.pump(config.initial_wait_ms/1000)
+    guard = ScrollGuard(len(final.rows))
     for i in range(config.max_scroll):
-        if final.exhausted and not final.pending:
+        if (final.exhausted and not final.pending) or guard.reason():
             break
         cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
         final.pump(config.scroll_wait_ms/1000)
+        guard.observe(len(final.rows), bool(final.pending))
         status('scroll', current=i+1, total=config.max_scroll, count=len(final.rows))
     end = time.monotonic()+config.response_timeout_ms/1000
     while final.pending and time.monotonic()<end:
@@ -296,6 +298,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final.pump(0)
     if final.pending or not final.pages:
         raise ResponseError('No confirmed complete search response')
+    guard.require_complete(final.exhausted)
     return list(final.rows.values())
 
 def close_chrome(process, ws, cdp):

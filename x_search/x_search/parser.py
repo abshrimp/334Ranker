@@ -109,8 +109,6 @@ def pagination_status(instructions):
         if kind == "TimelineTerminateTimeline" and str(inst.get("direction", "")).lower() == "bottom":
             terminated = True
         entries = as_list(inst.get("entries"))
-        if kind == "TimelineAddEntries" and isinstance(inst.get("entries"), list):
-            state = True
         if kind == "TimelineReplaceEntry":
             entries = [inst.get("entry")]
         for entry in entries:

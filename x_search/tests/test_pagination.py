@@ -4,7 +4,8 @@ def test_pagination():
     bottom = {"content": {"cursorType": "Bottom", "value": "next"}}
     assert pagination_status([{"type": "TimelineAddEntries", "entries": [bottom]}]) is False
     assert pagination_status([{"type": "TimelineReplaceEntry", "entry": bottom}]) is False
-    assert pagination_status([{"type": "TimelineAddEntries", "entries": []}]) is True
+    assert pagination_status([{"type": "TimelineAddEntries", "entries": []}]) is None
+    assert pagination_status([{"type": "TimelineAddEntries", "entries": [{"content": {}}]}]) is None
     assert pagination_status([{"type": "TimelineTerminateTimeline", "direction": "Bottom"}]) is True
     assert pagination_status([{"type": "TimelineTerminateTimeline", "direction": "Top"}]) is None
     assert pagination_status([]) is None
@@ -18,3 +19,27 @@ def test_note_and_repost():
     assert result["retweeted"] is True
     assert result["user_id_str"] == "456"
     assert result["user"]["screen_name"] == "user"
+
+
+def test_scroll_guard():
+    import pytest
+    from x_search.errors import ScrollGuard, IncompleteSearchError
+    clock = [0]
+    guard = ScrollGuard(10, clock=lambda: clock[0])
+    guard.observe(10, False)
+    guard.observe(10, False)
+    guard.observe(10, True)
+    assert guard.reason() is None
+    for _ in range(3):
+        guard.observe(10, False)
+    assert guard.reason() == 'no-new-posts'
+    with pytest.raises(IncompleteSearchError, match='no-new-posts'):
+        guard.require_complete(False)
+    guard.require_complete(True)
+    guard.observe(11, False)
+    assert guard.reason() is None
+    with pytest.raises(IncompleteSearchError, match='scroll-cap-or-unconfirmed-end'):
+        guard.require_complete(False)
+    clock[0] = 120
+    with pytest.raises(IncompleteSearchError, match='search-time-limit'):
+        guard.require_complete(True)

@@ -102,3 +102,10 @@ test('one collector invocation streams early snapshot independently from final c
  }});
  assert.equal(calls,1);assert.equal(snapshots[0].rows.length,1);assert.equal(result.rows.length,0);assert.equal(result.exhausted,true);
 });
+
+test('incomplete collection preserves partial rows and stop reason',async()=>{
+ const events=[{type:'progress',tweets:[tweet],pages:1,exhausted:false},{type:'status',code:'incomplete-search-error',detail:'no-new-posts'}];
+ const result=await searchX('query',settings({}),{env:{},spawnProcess:mockProcess(events,1),onStatus:()=>{}});
+ assert.equal(result.rows.length,1);assert.equal(result.exhausted,false);
+ assert.equal(result.reason,'no-new-posts');assert.equal(result.diagnostic.kind,'incomplete-search-error');
+});

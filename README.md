@@ -156,7 +156,7 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `X_SEARCH_BACKEND` | local | local / ssh |
 | `X_SEARCH_SSH_PORT` | 22 | SSH ポート |
 | `X_SEARCH_PREPARE_BEFORE_SECONDS` | 120 | 検索前の準備時間（秒） |
-| `X_SEARCH_MAX_SCROLL` | 30 | 最大スクロール数 |
+| `X_SEARCH_MAX_SCROLL` | 30 | 最大スクロール数（安全上限。終端未確認なら集計不完全） |
 | `X_SEARCH_SCROLL_WAIT_MS` | 2500 | スクロール間隔（ms） |
 | `TOP_N` | 30 | 画像掲載順位 |
 | `SPECIAL_RESULT_MS` | 334 | 特別掲載の記録（ms） |
@@ -267,3 +267,5 @@ node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 ## ライセンス
 
 [MIT License](LICENSE)
+
+検索終端を確認できずスクロール上限に達した場合、3回連続で新規投稿が増えない場合、またはスクロール段階の120秒の期限に達した場合は、集計不完全としてランキング投稿を停止します。取得済みの結果は診断用に保持します。検索結果が少ないだけでは完了と判定しません。

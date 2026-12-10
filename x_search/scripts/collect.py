@@ -87,7 +87,7 @@ def main():
         return 130
     except CollectionError as exc:
         match = re.match(r'^HTTP (\d{3}):', str(exc))
-        kind = {'SessionError': 'session-error', 'AccessError': 'access-error', 'ChallengeError': 'challenge-error', 'TransientError': 'transient-error', 'ResponseError': 'response-error'}.get(type(exc).__name__, 'collection-error')
+        kind = {'SessionError': 'session-error', 'AccessError': 'access-error', 'ChallengeError': 'challenge-error', 'TransientError': 'transient-error', 'ResponseError': 'response-error', 'IncompleteSearchError': 'incomplete-search-error'}.get(type(exc).__name__, 'collection-error')
         detail = getattr(exc, 'detail', None)
         if type(exc).__name__ == 'ChromeStartupError':
             kind = 'startup-error'
