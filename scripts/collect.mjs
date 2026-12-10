@@ -9,6 +9,7 @@ import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {checkEarlyOfficial} from '../src/official-search.mjs';
+import {enrichOfficialProfiles} from '../src/profile-enrichment.mjs';
 import {Publisher} from '../src/publish.mjs';
 import {saveReport} from '../src/report.mjs';
 import {finalize} from '../src/finalize.mjs';
@@ -148,6 +149,10 @@ try {
     if(official.metadata.state==='completed'){
       // Browser rows win on duplicate post IDs. An early API hit alone is not proof of final availability.
       combined={...combined,rows:mergeSearchRows(official.rows,combined.rows)};
+      const enriched=await enrichOfficialProfiles(combined.rows,c);
+      combined={...combined,rows:enriched.rows};
+      metadata.official.profiles=enriched.summary;
+      console.log('[official] Profiles: '+enriched.summary.completed+'/'+enriched.summary.users+' | FxTwitter requests: '+enriched.summary.requested+' | Incomplete: '+enriched.summary.incomplete);
       console.log('[official] Added: '+official.rows.length+' | Received: '+official.metadata.received+' | Pages: '+official.metadata.pages+' | Excluded: '+official.metadata.excluded+' | Unlisted: '+official.metadata.omitted);
     }else{
       combined={...combined,exhausted:false,reason:combined.exhausted?'official-search-incomplete':combined.reason};

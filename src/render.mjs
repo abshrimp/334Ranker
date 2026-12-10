@@ -11,7 +11,7 @@ export const layout=Object.freeze({width:589,titleHeight:36,headerHeight:23,rowH
 async function avatar(url,c){
  try{
   const u=new URL(url);
-  if(u.origin!=='https://pbs.twimg.com'||!u.pathname.startsWith('/profile_images/'))return null;
+  if(u.origin!=='https://pbs.twimg.com'||!['/profile_images/','/sticky/default_profile_images/'].some(p=>u.pathname.startsWith(p)))return null;
   const r=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(c.avatarTimeoutMs)});
   const type=r.headers.get('content-type')?.split(';')[0];
   if(!r.ok||!['image/jpeg','image/png','image/webp','image/gif'].includes(type))return null;
