@@ -19,6 +19,6 @@ test('merge by post ID and prefer latest visible data',()=>{
 test('early-only winner is quoted after successful final search',async()=>{
  const report={day:'2026-12-07',mode:'live',runId:'run',paginationExhausted:true,ranking:[{rank:1,id:'1',userId:'2',earlyOnly:true}]};
  const quotes=[];
- const ok=await publishWinners({publish:true,timezone:'Asia/Tokyo',winnerText:'Winner'},report,{quote:async(text,id)=>{quotes.push(id);return '3';}},{today:report.day,checkPost:async()=> 'available',save:async()=>{},claimFn:async()=>true});
+ const ok=await publishWinners({publish:true,timezone:'Asia/Tokyo',winnerText:'Winner'},report,{quote:async(text,id)=>{quotes.push(id);return '3';}},{today:report.day,save:async()=>{},claimFn:async()=>true});
  assert.equal(ok,true);assert.deepEqual(quotes,['1']);assert.equal(report.publication.winner.state,'posted');
 });
