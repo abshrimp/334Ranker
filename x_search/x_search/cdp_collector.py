@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
+from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
 def check_status(status, headers=None):
@@ -27,6 +27,8 @@ def check_status(status, headers=None):
         raise SessionError('HTTP 401: login required')
     if status in (403, 429):
         raise AccessError(f'HTTP {status}: access restricted; stopped')
+    if status in (500, 502, 503, 504):
+        raise TransientError(f'HTTP {status}: temporary response failure')
     if status >= 400:
         raise ResponseError(f'HTTP {status}: unexpected response; stopped')
 
@@ -184,16 +186,30 @@ class SearchEvents:
             code = int(response['status'])
             if self.status:
                 self.status('http-response', source='search-timeline' if is_search else 'navigation', httpStatus=code)
-            check_status(code, response.get('headers'))
-            if is_search and (self.loader is None or p.get('loaderId') == self.loader) and not (self.first_only and self.pages):
+            try:
+                check_status(code, response.get('headers'))
+            except TransientError:
+                # A frozen early snapshot ignores late temporary search failures only.
+                # Account restrictions and challenges still propagate.
+                if self.first_only and is_search:
+                    return
+                raise
+            if is_search and (self.loader is None or p.get('loaderId') == self.loader) and not self.first_only:
                 self.pending[p['requestId']] = time.monotonic()
         elif method == 'Network.loadingFailed' and p.get('requestId') in self.pending:
+            del self.pending[p['requestId']]
+            if not p.get('blockedReason') and p.get('errorText') in (
+                'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_RESET',
+                'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_TIMED_OUT',
+                'net::ERR_INTERNET_DISCONNECTED', 'net::ERR_NETWORK_CHANGED',
+            ):
+                raise TransientError('Temporary search response loading failure')
             raise ResponseError('Search response did not finish loading')
         elif method == 'Network.loadingFinished' and p.get('requestId') in self.pending:
             del self.pending[p['requestId']]
             body = self.cdp.call('Network.getResponseBody', {'requestId': p['requestId']})
             rows, exhausted = decode_body(body)
-            if self.first_only and self.pages:
+            if self.first_only:
                 return
             for row in rows:
                 if row.get('id_str'):
@@ -238,6 +254,24 @@ def start_search(cdp, events, config, status, code):
         raise ResponseError('Search navigation did not return a document loader')
 
 
+def scroll_search(cdp, events, config, status, deadline=None):
+    """Bound both phases; only final collection requires a confirmed end."""
+    guard = ScrollGuard(len(events.rows))
+    for i in range(config.max_scroll):
+        if (events.exhausted and not events.pending) or guard.reason():
+            break
+        wait = config.scroll_wait_ms / 1000
+        if deadline is not None and time.monotonic() + wait >= deadline:
+            break
+        cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
+        if deadline is not None:
+            wait = min(wait, max(0, deadline - time.monotonic()))
+        events.pump(wait)
+        guard.observe(len(events.rows), bool(events.pending))
+        status('scroll', current=i+1, total=config.max_scroll, count=len(events.rows))
+    return guard
+
+
 def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     status = on_status or (lambda *a, **kw: None)
     for domain in ('Page', 'Network', 'Runtime'):
@@ -261,17 +295,31 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             wait_until(events, config.early_at_ms)
             if not signed_in(cdp):
                 raise SessionError('Session no longer confirmed')
+            reason = None
+            try:
+                start_search(cdp, events, config, status, 'early-page-open')
+                # Stop early pagination before the scheduled final navigation.
+                deadline = time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000)
+                end = min(time.monotonic()+config.response_timeout_ms/1000, deadline)
+                while not events.pages and time.monotonic()<end:
+                    events.pump(min(0.25,max(0,end-time.monotonic())))
+                if not events.pages:
+                    reason = 'no-response'
+                else:
+                    scroll_search(cdp, events, config, status, deadline)
+                    while events.pending and time.monotonic()<deadline:
+                        events.pump(min(0.25,max(0,deadline-time.monotonic())))
+            except TransientError:
+                # Early collection is optional. Do not retry it or suppress
+                # access/session/challenge or unexpected response errors.
+                reason = 'temporary-failure'
+            # Freeze even an empty snapshot; keep observing access restrictions.
             events.first_only = True
-            start_search(cdp, events, config, status, 'early-page-open')
-            # Bound the snapshot to the first complete response and leave time for final navigation.
-            end = min(time.monotonic()+config.response_timeout_ms/1000,
-                      time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000))
-            while not events.pages and time.monotonic()<end:
-                events.pump(min(0.25,max(0,end-time.monotonic())))
-            if not events.pages:
-                raise ResponseError('Early search did not return a confirmed response')
-            if on_early:
-                on_early(list(events.rows.values()))
+            events.pending.clear()
+            if reason:
+                status('early-partial' if events.pages else 'early-skipped', detail=reason)
+            if events.pages and on_early:
+                on_early(list(events.rows.values()), events.pages)
     # Even if startup missed the early slot, never start final search before its scheduled time.
     if config.start_at_ms and config.start_at_ms > now_ms():
         status('waiting-for-start')
@@ -284,18 +332,14 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final.main_frame = events.main_frame
     start_search(cdp, final, config, status, 'page-open')
     final.pump(config.initial_wait_ms/1000)
-    for i in range(config.max_scroll):
-        if final.exhausted and not final.pending:
-            break
-        cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
-        final.pump(config.scroll_wait_ms/1000)
-        status('scroll', current=i+1, total=config.max_scroll, count=len(final.rows))
+    guard = scroll_search(cdp, final, config, status)
     end = time.monotonic()+config.response_timeout_ms/1000
     while final.pending and time.monotonic()<end:
         final.pump(0.25)
     final.pump(0)
     if final.pending or not final.pages:
         raise ResponseError('No confirmed complete search response')
+    guard.require_complete(final.exhausted)
     return list(final.rows.values())
 
 def close_chrome(process, ws, cdp):

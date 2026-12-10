@@ -92,7 +92,7 @@ test('SSH streams the same progress and final result without sending VM session 
 });
 
 test('one collector invocation streams early snapshot independently from final completion',async()=>{
- const early={type:'early',tweets:[tweet],pages:1};
+ const early={type:'early',tweets:[tweet],pages:3};
  const final={type:'final',tweets:[],pages:1,exhausted:true};
  const snapshots=[];
  let calls=0;
@@ -100,5 +100,17 @@ test('one collector invocation streams early snapshot independently from final c
   calls++;assert.equal(args[args.indexOf('--early-at-ms')+1],'1000');
   return mockProcess([early,{type:'status',code:'page-open',startedAtMs:2000},final],0)(cmd,args,opts);
  }});
- assert.equal(calls,1);assert.equal(snapshots[0].rows.length,1);assert.equal(result.rows.length,0);assert.equal(result.exhausted,true);
+ assert.equal(calls,1);assert.equal(snapshots[0].pages,3);assert.equal(snapshots[0].rows.length,1);assert.equal(result.rows.length,0);assert.equal(result.exhausted,true);
+});
+
+test('incomplete collection preserves partial rows and stop reason',async()=>{
+ const events=[{type:'progress',tweets:[tweet],pages:1,exhausted:false},{type:'status',code:'incomplete-search-error',detail:'no-new-posts'}];
+ const result=await searchX('query',settings({}),{env:{},spawnProcess:mockProcess(events,1),onStatus:()=>{}});
+ assert.equal(result.rows.length,1);assert.equal(result.exhausted,false);
+ assert.equal(result.reason,'no-new-posts');assert.equal(result.diagnostic.kind,'incomplete-search-error');
+});
+
+test('default scroll cap is 100 and explicit cap is preserved',()=>{
+ assert.equal(settings({}).maxScroll,100);
+ assert.equal(settings({X_SEARCH_MAX_SCROLL:'30'}).maxScroll,30);
 });

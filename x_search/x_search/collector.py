@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
 from .clock import now_ms
 from .config import CollectorConfig
-from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
+from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
 from .storage import load_session
 
@@ -256,13 +256,15 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         await page.wait_for_timeout(config.initial_wait_ms)
         await capture('02-initial')
         check_failures()
+        guard = ScrollGuard(len(collected))
         for i in range(config.max_scroll):
-            if exhausted:
+            if (exhausted and not pending) or guard.reason():
                 break
             await page.mouse.wheel(0, config.scroll_px)
             await page.wait_for_timeout(config.scroll_wait_ms)
             await capture(f'03-scroll-{i + 1:03d}')
             check_failures()
+            guard.observe(len(collected), bool(pending))
             log.debug('スクロール %d/%d: %d 件', i + 1, config.max_scroll, len(collected))
             if on_status is not None:
                 on_status('scroll', current=i + 1, total=config.max_scroll, count=len(collected))
@@ -274,6 +276,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         check_failures()
         if not received:
             raise TransientError('SearchTimeline の正常な応答を受信できませんでした。')
+        guard.require_complete(exhausted)
         await capture('04-finished')
         return list(collected.values())
     except ChallengeError:

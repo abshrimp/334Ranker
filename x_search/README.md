@@ -62,14 +62,14 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | `--chrome-profile` | 未指定 | CDP 専用プロファイル |
 | `--chrome-binary` | google-chrome | Chrome 実行ファイル |
 | `--headless` | false | セッション方式のみ |
-| `--max-scroll` | 10 | スクロール上限 |
+| `--max-scroll` | 100 | スクロール安全上限（最終検索の終端未確認なら失敗） |
 | `--scroll-wait` / `--scroll-px` | 2500 / 3000 | 待機 ms / スクロール px |
 | `--initial-wait` | 5000 | 初回待機 ms |
 | `--timeout` / `--response-timeout` | 60000 / 15000 | タイムアウト ms |
 | `--max-retries` | 2 | 追加試行回数 |
 | `--retry-base` / `--retry-max` | 2 / 15 | 再試行間隔（秒） |
 | `--start-at-ms` | 未指定 | 本検索開始時刻（UNIX ms） |
-| `--early-at-ms` | 未指定 | 速報開始時刻（UNIX ms、CDPのみ） |
+| `--early-at-ms` | 未指定 | 速報開始時刻（UNIX ms、CDPのみ、本検索直前までスクロール） |
 | `--output` | - | JSON 出力先 |
 | `--ranker` | false | NDJSON 連携モード |
 | `--verbose` | false | 詳細ログ |
@@ -113,6 +113,7 @@ collect はセッション方式の非同期 API です。CDP は x_search.cdp_c
 | セッション方式の一時的通信障害 | 上限付き再試行 |
 | 認証失敗・アクセス拒否・レート制限・検証画面 | 停止 |
 | JSON / API 応答異常 | 停止 |
+| 終端未確認（3回連続で増加なし・360秒・スクロール上限） | 最終検索は失敗、速報は途中結果を保持 |
 
 CDP の再試行は検索開始前の起動処理に限定します。検索失敗時は部分結果を最終結果として扱いません。JSON ファイルは正常時のみ置換し、終了コードは 0（成功）、1（失敗）、2（引数不正）、130（中断）です。
 

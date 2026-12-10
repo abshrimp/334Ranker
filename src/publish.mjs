@@ -68,13 +68,16 @@ export class Publisher {
   if(typeof asset.id!=='string'||!asset.id||asset.status!=='ready'||asset.type!=='image')throw Error('Buffer image upload not confirmed');
   return asset.id;
  }
- async quote(text,postId){
+ async quote(text,postId,username){
   if(typeof postId!=='string'||!/^\d{1,30}$/.test(postId))throw Error('Invalid quoted post ID');
-  return this.post(text,null,{retweet:{id:postId,comment:text}});
+  // Prefer the author's public handle; a post-ID-only URL also works without profile data.
+  const author=typeof username==='string'&&/^[A-Za-z0-9_]{1,15}$/.test(username)&&!/^\d+$/.test(username)?username:'i/web';
+  return this.post(text.trimEnd()+'\nhttps://x.com/'+author+'/status/'+postId);
  }
- async post(text,mediaId=null,twitterMetadata=null){
+ async post(text,mediaId=null){
   await this.checkChannel();
-  const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false,...(twitterMetadata?{metadata:{twitter:twitterMetadata}}:{})};
+  const input={text,channelId:this.c.bufferChannel,schedulingType:'automatic',mode:'shareNow',assets:mediaId?[{image:{id:mediaId}}]:[],needsApproval:false};
+  console.log('[publish] Buffer create-post | '+(mediaId?'image':'text'));
   const data=await this.graphql('mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { '+fields+' } } ... on MutationError { message } } }',{input},{stage:'create-post'});
   let post=data.createPost?.post;
   const bufferId=post?.id;
@@ -85,6 +88,7 @@ export class Publisher {
   // Buffer's creation response is not proof of delivery. Query only; never replay creation.
   try{
    for(let i=0;i<=5;i++){
+    console.log('[publish] Buffer delivery check '+(i+1)+'/6 | '+(['sent','error','draft','needs_approval','pending','scheduled','sending'].includes(post?.status)?post.status:'unconfirmed'));
     if(post?.status==='sent'){
      const id=postId(post.externalLink);if(id)return id;
     }

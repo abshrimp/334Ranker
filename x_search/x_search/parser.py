@@ -109,12 +109,15 @@ def pagination_status(instructions):
         if kind == "TimelineTerminateTimeline" and str(inst.get("direction", "")).lower() == "bottom":
             terminated = True
         entries = as_list(inst.get("entries"))
-        if kind == "TimelineAddEntries" and isinstance(inst.get("entries"), list):
-            state = True
         if kind == "TimelineReplaceEntry":
             entries = [inst.get("entry")]
         for entry in entries:
             content = as_dict(as_dict(entry).get("content"))
             if str(content.get("cursorType") or content.get("cursor_type") or "").lower() == "bottom":
-                state = not bool(content.get("value"))
+                value = content.get("value")
+                if isinstance(value, str):
+                    state = value == ""
+                else:
+                    # Missing or malformed cursor values do not establish an end.
+                    state = None
     return True if terminated else state

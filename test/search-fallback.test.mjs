@@ -24,7 +24,7 @@ test('failed fallback preserves partial rows and suppresses completion',async()=
  assert.equal(result.exhausted,false);assert.deepEqual(result.rows.map(x=>x.id),['1','2']);assert.ok(!JSON.stringify(result).includes('private secret'));
 });
 test('access restrictions or clock failure do not trigger fallback',async()=>{
- for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'challenge-error'},{kind:'clock-error'}]){
+ for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'session-error'},{kind:'challenge-error'},{kind:'clock-error'}]){
   const result=await searchWithFallback({browser:async()=>({...p([]),diagnostic}),android:async()=>{throw Error('not called')}});
   assert.equal(result.diagnostic,diagnostic);
  }
@@ -32,4 +32,16 @@ test('access restrictions or clock failure do not trigger fallback',async()=>{
 test('access restriction reported before interrupted stream is preserved',async()=>{
  const result=await searchWithFallback({browser:async({onStatus})=>{onStatus({kind:'access-error',httpStatus:403});throw Error('interrupted');},android:async()=>{throw Error('not called')}});
  assert.equal(result.diagnostic.httpStatus,403);
+});
+
+test('incomplete pagination never switches collection methods',async()=>{
+ for(const browserResult of [
+  {...p(['1']),reason:'scroll-cap-or-unconfirmed-end'},
+  {...p(['1']),reason:'no-new-posts',diagnostic:{kind:'incomplete-search-error'}},
+  {...p(['1']),reason:'search-time-limit',diagnostic:{kind:'incomplete-search-error'}}
+ ]){
+  let called=false;
+  const result=await searchWithFallback({browser:async()=>browserResult,android:async()=>{called=true;return p(['2'],true);}});
+  assert.equal(called,false);assert.deepEqual(result,browserResult);
+ }
 });
