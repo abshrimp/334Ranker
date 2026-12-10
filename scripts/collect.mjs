@@ -8,6 +8,7 @@ import {searchBackend} from '../src/x-search-ssh.mjs';
 import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
+import {checkEarlyOfficial} from '../src/official-search.mjs';
 import {Publisher} from '../src/publish.mjs';
 import {saveReport} from '../src/report.mjs';
 import {finalize} from '../src/finalize.mjs';
@@ -83,7 +84,8 @@ try {
   const screenshotDir=headedTest?process.env.X_SEARCH_SCREENSHOT_DIR:null;
   metadata.backend=backend;
   console.log('[search] Backend: '+backend+' | Browser mode: '+(backend==='ssh'?'VM-managed':headedTest?'headed':'headless')+' | Local screenshots: '+(screenshotDir?'enabled':'disabled'));
-  let earlyRows=[];
+  let earlyRows=[],officialTask=null;
+  metadata.official={state:'skipped',reason:c.officialSearch?'no-early-snapshot':'disabled'};
   metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
   const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
   const query=liveQuery(target,c);
@@ -97,6 +99,12 @@ try {
     report=makeReport(withEarly({rows:[],pages:0,exhausted:false,reason:'awaiting-final-search'}));
     await saveReport(c,report);
     console.log('[early] Captured: '+earlyRows.length+' | Responses: '+p.pages+' | Eligible: '+report.validPosts);
+    if(c.officialSearch){
+      metadata.official={state:'checking'};
+      const snapshot=report;
+      officialTask=checkEarlyOfficial(snapshot,target,cutoff,c,{wait:correctedWait});
+      console.log('[official] Early supplement scheduled');
+    }
   },onStatus:async(message,status)=>{
     onStatus(status);
     if(status.code==='early-page-open'){
@@ -131,14 +139,26 @@ try {
     if(state==='started'){metadata.source='android-fallback';metadata.operation='SearchTimelineQuery';}
     console.log('[fallback] Android: '+state+(reason?' ('+reason+')':''));
   }});
-  const combined=withEarly(result);
+  let combined=withEarly(result);
   if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
   else if(earlyAt!==null&&metadata.early.state!=='skipped')metadata.early.state='failed';
+  if(officialTask){
+    const official=await officialTask;
+    metadata.official=official.metadata;
+    if(official.metadata.state==='completed'){
+      // Browser rows win on duplicate post IDs. An early API hit alone is not proof of final availability.
+      combined={...combined,rows:mergeSearchRows(official.rows,combined.rows)};
+      console.log('[official] Added: '+official.rows.length+' | Received: '+official.metadata.received+' | Pages: '+official.metadata.pages+' | Excluded: '+official.metadata.excluded+' | Unlisted: '+official.metadata.omitted);
+    }else{
+      combined={...combined,exhausted:false,reason:combined.exhausted?'official-search-incomplete':combined.reason};
+      console.warn('[official] '+official.metadata.reason);
+    }
+  }
   report=makeReport(combined);
   await saveReport(c,report);
-  if(!result.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(result.reason??'unknown')+'; pages: '+result.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  if(!combined.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(combined.reason??'unknown')+'; pages: '+combined.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log('[search] '+(result.exhausted?'Finished':'Incomplete')+' | Responses: '+result.pages+' | Collected: '+result.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
+  console.log('[search] '+(combined.exhausted?'Finished':'Incomplete')+' | Responses: '+combined.pages+' | Collected: '+combined.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
   console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}

@@ -267,3 +267,7 @@ node --env-file=.env scripts/finalize.mjs results/YYYY-MM-DD.json
 ## ライセンス
 
 [MIT License](LICENSE)
+
+### 公式APIによるアーリー補完（任意・有料）
+
+`X_OFFICIAL_SEARCH_ENABLED=true`（Variables）と `X_BEARER_TOKEN`（Secrets）を設定すると、SSHのアーリー取得直後に Recent Search の補完処理を開始します。対象時刻の秒（既定03:34:00.000〜00.999 JST）のみを指定し、終了時刻の10秒後以降に検索します。取得済みの有効参加者の短い識別子（同長ならユーザーID）を短い順に512文字まで `-from:` で追加し、収まらないユーザーは取得後にもIDで除外します。30件/ページ、`next_token` がなくなるまで継続（安全上限 `X_OFFICIAL_SEARCH_MAX_PAGES`、既定3、1〜100）。自動リトライ・ユーザー情報拡張なし。補完と最終ブラウザ検索は並行実行でき、最終集計前に統合します。アーリーがない再実行・ローカル検索では補完しません。ページ上限やエラーで補完が不完全な場合は公開を停止します。公式APIのみで得た投稿はアーリー限定扱い（単独では優勝引用しない）、ユーザー情報はID表示になります。
