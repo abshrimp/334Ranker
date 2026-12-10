@@ -32,7 +32,7 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
    const winner=winners.find(r=>r.id===item.sourcePostId);
    const username=winner?.username||item.userId;
    const text=c.winnerText.replace(/\{(date|username)\}/g,(_,key)=>key==='date'?report.day:username);
-   item.id=await publisher.quote(publicationText(c,text),item.sourcePostId);
+   item.id=await publisher.quote(publicationText(c,text),item.sourcePostId,winner?.username);
    item.state='posted';
    console.log('[winner] Posted '+item.sourcePostId+' | X post: '+item.id);
   }catch(err){

@@ -48,15 +48,24 @@ test('GraphQL mutation error is not a successful publication',async()=>{
  await assert.rejects(p.post('test'),/did not confirm/);
 });
 
-test('native X quote uses documented Twitter retweet metadata and no media',async()=>{
- let mutations=0;
+test('winner quotes use distinct post URLs in plain text without Twitter metadata or media',async()=>{
+ const inputs=[];
  const p=new Publisher(c,async(_,o)=>{const {query,variables}=JSON.parse(o.body);if(query.includes('query Channels'))return json(channels);
-  mutations++;assert.deepEqual(variables.input,{text:'winner',channelId:'channel',schedulingType:'automatic',mode:'shareNow',assets:[],needsApproval:false,metadata:{twitter:{retweet:{id:'12345',comment:'winner'}}}});
+  inputs.push(variables.input);
   return json({data:{createPost:{post:sent}}});
  });
- assert.equal(await p.quote('winner','12345'),id);
- await assert.rejects(p.quote('winner','invalid'),/Invalid quoted post ID/);
- assert.equal(mutations,1);
+ assert.equal(await p.quote('winner','12345','alice'),id);
+ assert.equal(await p.quote('winner','67890','bob'),id);
+ assert.equal(await p.quote('winner','23456',null),id);
+ assert.equal(await p.quote('winner','34567','invalid/path'),id);
+ await assert.rejects(p.quote('winner','invalid','alice'),/Invalid quoted post ID/);
+ const input=text=>({text,channelId:'channel',schedulingType:'automatic',mode:'shareNow',assets:[],needsApproval:false});
+ assert.deepEqual(inputs,[
+  input('winner\nhttps://x.com/alice/status/12345'),
+  input('winner\nhttps://x.com/bob/status/67890'),
+  input('winner\nhttps://x.com/i/web/status/23456'),
+  input('winner\nhttps://x.com/i/web/status/34567')
+ ]);
 });
 
 test('quote reports sanitized mutation error and does not replay creation',async()=>{
@@ -86,6 +95,6 @@ for(const status of [401,403,429,503])test('ambiguous mutation HTTP '+status+' i
 });
 test('GraphQL mutation error details are retained without retry',async()=>{
  let creates=0;
- const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):(creates++,json({errors:[{message:'Quote metadata rejected',extensions:{code:'BAD_USER_INPUT'}}]})),async()=>{});
- await assert.rejects(p.quote('winner','12345'),e=>e.stage==='create-post'&&e.message.includes('Quote metadata rejected'));assert.equal(creates,1);
+ const p=new Publisher(c,async(_,o)=>JSON.parse(o.body).query.includes('query Channels')?json(channels):(creates++,json({errors:[{message:'Quote link rejected',extensions:{code:'BAD_USER_INPUT'}}]})),async()=>{});
+ await assert.rejects(p.quote('winner','12345'),e=>e.stage==='create-post'&&e.message.includes('Quote link rejected'));assert.equal(creates,1);
 });
