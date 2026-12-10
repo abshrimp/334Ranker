@@ -17,6 +17,10 @@ export async function searchWithFallback({browser,android,onPage=async()=>{},onF
   browserResult={...last,exhausted:false,reason:'x-search-failed',diagnostic:terminalStatus??{kind:'browser-exception'}};
  }
  if(browserResult.exhausted)return browserResult;
+ if(browserResult.diagnostic?.kind==='incomplete-search-error'||browserResult.reason==='scroll-cap-or-unconfirmed-end'){
+  await onFallback({state:'skipped',reason:'incomplete-pagination',browser:browserResult});
+  return browserResult;
+ }
  if(blocked(browserResult.diagnostic)||terminalStatus){
   await onFallback({state:'skipped',reason:'access-or-clock-restriction',browser:browserResult});
   return browserResult;

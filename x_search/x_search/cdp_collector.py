@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError
+from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
 def check_status(status, headers=None):
@@ -239,9 +239,10 @@ def start_search(cdp, events, config, status, code):
 
 
 def scroll_search(cdp, events, config, status, deadline=None):
-    """Use the same pagination and terminal-response rule in both phases."""
+    """Bound both phases; only final collection requires a confirmed end."""
+    guard = ScrollGuard(len(events.rows))
     for i in range(config.max_scroll):
-        if events.exhausted and not events.pending:
+        if (events.exhausted and not events.pending) or guard.reason():
             break
         wait = config.scroll_wait_ms / 1000
         if deadline is not None and time.monotonic() + wait >= deadline:
@@ -250,7 +251,9 @@ def scroll_search(cdp, events, config, status, deadline=None):
         if deadline is not None:
             wait = min(wait, max(0, deadline - time.monotonic()))
         events.pump(wait)
+        guard.observe(len(events.rows), bool(events.pending))
         status('scroll', current=i+1, total=config.max_scroll, count=len(events.rows))
+    return guard
 
 
 def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
@@ -305,13 +308,14 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final.main_frame = events.main_frame
     start_search(cdp, final, config, status, 'page-open')
     final.pump(config.initial_wait_ms/1000)
-    scroll_search(cdp, final, config, status)
+    guard = scroll_search(cdp, final, config, status)
     end = time.monotonic()+config.response_timeout_ms/1000
     while final.pending and time.monotonic()<end:
         final.pump(0.25)
     final.pump(0)
     if final.pending or not final.pages:
         raise ResponseError('No confirmed complete search response')
+    guard.require_complete(final.exhausted)
     return list(final.rows.values())
 
 def close_chrome(process, ws, cdp):

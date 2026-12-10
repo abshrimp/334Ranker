@@ -62,7 +62,7 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | `--chrome-profile` | 未指定 | CDP 専用プロファイル |
 | `--chrome-binary` | google-chrome | Chrome 実行ファイル |
 | `--headless` | false | セッション方式のみ |
-| `--max-scroll` | 10 | スクロール上限 |
+| `--max-scroll` | 100 | スクロール安全上限（最終検索の終端未確認なら失敗） |
 | `--scroll-wait` / `--scroll-px` | 2500 / 3000 | 待機 ms / スクロール px |
 | `--initial-wait` | 5000 | 初回待機 ms |
 | `--timeout` / `--response-timeout` | 60000 / 15000 | タイムアウト ms |
@@ -126,3 +126,5 @@ python -m pytest -q
 ```
 
 ユニットテストにログインセッションは不要です。全体の設定・運用は [334Ranker README](../README.md) を参照してください。
+
+最終検索で終端未確認のまま3回連続で新規投稿が増えない場合、スクロール段階の360秒の期限、またはスクロール上限に達した場合は失敗として扱います。アーリー検索は予定時刻の制約に従い、途中取得結果も返します。アクセス制限時は停止します。

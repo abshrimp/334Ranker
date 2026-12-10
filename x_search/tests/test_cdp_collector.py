@@ -184,3 +184,26 @@ def test_run_search_emits_all_early_pages_before_final(monkeypatch):
     assert result == [{'id_str': '1'}]
     assert calls.count('scroll') == 2
     assert calls.index('early-captured') < calls.index(('wait', 60000)) < calls.index('page-open')
+
+
+def test_final_scroll_guard_stops_without_confirmed_end(monkeypatch):
+    import x_search.cdp_collector as mod
+    from x_search.errors import IncompleteSearchError
+    clock = [0.0]
+    calls = []
+    class FakeCDP:
+        def call(self, method, params):
+            calls.append(method)
+    class FakeEvents:
+        rows = {}
+        pending = {}
+        exhausted = False
+        def pump(self, seconds):
+            clock[0] += seconds
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    config = SimpleNamespace(max_scroll=100, scroll_wait_ms=2500, scroll_px=3000)
+    events = FakeEvents()
+    guard = mod.scroll_search(FakeCDP(), events, config, lambda *a, **kw: None)
+    assert len(calls) == 3
+    with pytest.raises(IncompleteSearchError, match='no-new-posts'):
+        guard.require_complete(events.exhausted)
