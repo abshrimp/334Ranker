@@ -9,8 +9,9 @@ export async function publishWinners(c,report,publisher,{claimFn=claim,today=loc
  if(!c.publish||!publicationDateAllowed(c,report,today)||report.paginationExhausted!==true||!report.ranking.some(r=>r.rank===1))return true;
  report.publication??={winner:'disabled',top:'disabled'};
  if(report.publication.winner!==undefined&&report.publication.winner!=='disabled')return true;
- const winners=report.ranking.filter(r=>r.rank===1&&!r.earlyOnly);
- // A post absent from the final search may have been deleted; never quote it automatically.
+ // Successful official supplementation is independently eligible for winner quotes.
+ // Keep the deletion safeguard for browser-only early snapshots.
+ const winners=report.ranking.filter(r=>r.rank===1&&(!r.earlyOnly||r.source==='official'));
  if(!winners.length){report.publication.winner={state:'skipped',reason:'early-only-winners'};await save(c,report);return true;}
  const batch={state:'reserved',items:winners.map(r=>({userId:r.userId,sourcePostId:r.id,state:'pending'}))};
  report.publication.winner=batch;

@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {publishWinners} from '../src/winners.mjs';
+import {applyOfficialSupplement} from '../src/official-search.mjs';
+import {rankLive} from '../src/live-ranking.mjs';
+import {EPOCH} from '../src/collector.mjs';
+
+const day='2026-12-09',target=Date.parse('2026-12-08T18:34:00Z');
+const c={publish:true,winnerText:'Winner',timezone:'Asia/Tokyo',keyword:'334'};
+const row=(userId,ms,fields={})=>({id:(((BigInt(target+ms)-EPOCH)<<22n)+BigInt(userId)).toString(),userId,text:'334',...fields});
+async function run(primary,official){
+ const combined=applyOfficialSupplement(primary,official);
+ const report={...rankLive(day,combined.rows,target,target+59999,c),runId:'mock',paginationExhausted:combined.exhausted,publication:{winner:'disabled',top:'disabled'}};
+ const quotes=[],claims=[];
+ const ok=await publishWinners(c,report,{quote:async(text,id)=>{assert.equal(text,'Winner');quotes.push(id);return '123';}},{today:day,claimFn:async(_,d,k)=>{assert.equal(d,day);claims.push(k);return true;},save:async()=>{}});
+ return {report,quotes,claims,ok};
+}
+test('official-only winner can be quoted even if absent from final browser search',async()=>{
+ const winner=row('1',5,{source:'official'});
+ const r=await run({rows:[row('2',10)],exhausted:true},{rows:[winner],metadata:{state:'completed'}});
+ assert.equal(r.report.ranking[0].earlyOnly,true);
+ assert.deepEqual(r.quotes,[winner.id]);
+ assert.deepEqual(r.claims,['winner-1']);
+ assert.equal(r.report.publication.winner.state,'posted');
+ assert.equal(r.ok,true);
+});
+test('official and primary tied winners are quoted, browser-only early winner is not',async()=>{
+ const official=row('1',5,{source:'official'}),final=row('2',5),early=row('3',5,{earlyOnly:true});
+ const r=await run({rows:[final,early],exhausted:true},{rows:[official],metadata:{state:'completed'}});
+ assert.deepEqual(r.quotes,[official.id,final.id]);
+});
+test('browser-only early winner retains deletion safeguard',async()=>{
+ const r=await run({rows:[row('1',5,{earlyOnly:true}),row('2',10)],exhausted:true},{rows:[],metadata:{state:'completed'}});
+ assert.deepEqual(r.quotes,[]);
+ assert.equal(r.report.publication.winner.reason,'early-only-winners');
+});
+test('official winner does not bypass primary completion gate',async()=>{
+ const r=await run({rows:[],exhausted:false},{rows:[row('1',5,{source:'official'})],metadata:{state:'completed'}});
+ assert.deepEqual(r.quotes,[]);
+ assert.deepEqual(r.claims,[]);
+});
