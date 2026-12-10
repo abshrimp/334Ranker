@@ -40,6 +40,16 @@ def test_scroll_guard():
     assert guard.reason() is None
     with pytest.raises(IncompleteSearchError, match='scroll-cap-or-unconfirmed-end'):
         guard.require_complete(False)
-    clock[0] = 120
+    clock[0] = 360
     with pytest.raises(IncompleteSearchError, match='search-time-limit'):
         guard.require_complete(True)
+
+
+def test_bottom_cursor_requires_explicit_string():
+    def status(content):
+        return pagination_status([{"type": "TimelineAddEntries", "entries": [{"content": content}]}])
+    assert status({"cursorType": "Bottom", "value": ""}) is True
+    for value in (None, False, 0, [], {}):
+        assert status({"cursorType": "Bottom", "value": value}) is None
+    assert status({"cursorType": "Bottom"}) is None
+    assert status({"cursorType": "Bottom", "value": "next"}) is False

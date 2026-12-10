@@ -35,7 +35,7 @@ class ScrollGuard:
     def __init__(self, count, *, clock=None):
         import time
         self.clock = clock or time.monotonic
-        self.deadline = self.clock() + 120
+        self.deadline = self.clock() + 360
         self.count = count
         self.idle = 0
 

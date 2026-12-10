@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--chrome-profile', help='Existing, manually signed-in dedicated Chrome profile; direct CDP backend')
     parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headless', action='store_true')
-    parser.add_argument('--max-scroll', type=int, default=10)
+    parser.add_argument('--max-scroll', type=int, default=100)
     parser.add_argument('--scroll-wait', type=int, default=2500)
     parser.add_argument('--scroll-px', type=int, default=3000)
     parser.add_argument('--output', default='-')

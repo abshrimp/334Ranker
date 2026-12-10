@@ -109,3 +109,8 @@ test('incomplete collection preserves partial rows and stop reason',async()=>{
  assert.equal(result.rows.length,1);assert.equal(result.exhausted,false);
  assert.equal(result.reason,'no-new-posts');assert.equal(result.diagnostic.kind,'incomplete-search-error');
 });
+
+test('default scroll cap is 100 and explicit cap is preserved',()=>{
+ assert.equal(settings({}).maxScroll,100);
+ assert.equal(settings({X_SEARCH_MAX_SCROLL:'30'}).maxScroll,30);
+});
