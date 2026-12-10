@@ -1,4 +1,4 @@
-// Early collection is a first-page snapshot, never a final publication checkpoint.
+// Early collection is a paginated snapshot, never a final publication checkpoint.
 export function earlySearchAt(c,{target,scheduled,replay},now=Date.now()){
  const wait=c.earlySearchWaitMs??0;
  if(!wait||replay||wait>=scheduled-target||now>target+wait)return null;
