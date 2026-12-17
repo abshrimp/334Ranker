@@ -173,7 +173,7 @@ class SearchEvents:
             if not frame.get('parentId'):
                 self.main_frame = frame.get('id')
                 if login_url(frame.get('url', '')):
-                    raise SessionError('Chrome moved to login or account verification')
+                    raise SessionError('Chrome moved to login or account verification', detail='browser-login-required' if urlsplit(frame.get('url', '')).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
         elif method == 'Network.responseReceived':
             response = p.get('response', {})
             url = urlsplit(response.get('url', ''))
@@ -285,7 +285,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
         if signed_in(cdp):
             break
         if time.monotonic() >= end:
-            raise SessionError('Signed-in home page not confirmed; log in manually')
+            raise SessionError('Signed-in home page not confirmed; log in manually', detail='browser-session-unconfirmed')
     status('browser-ready')
     if config.early_at_ms is not None:
         if now_ms() > config.early_at_ms:
@@ -294,7 +294,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             status('waiting-for-start')
             wait_until(events, config.early_at_ms)
             if not signed_in(cdp):
-                raise SessionError('Session no longer confirmed')
+                raise SessionError('Session no longer confirmed', detail='browser-session-unconfirmed')
             reason = None
             try:
                 start_search(cdp, events, config, status, 'early-page-open')
@@ -326,7 +326,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
         wait_until(events, config.start_at_ms)
     events.pump(0)
     if not signed_in(cdp):
-        raise SessionError('Session no longer confirmed')
+        raise SessionError('Session no longer confirmed', detail='browser-session-unconfirmed')
     # Same Chrome, same tab and same WebSocket. A new document loader separates phases.
     final = SearchEvents(cdp, config, on_progress, status)
     final.main_frame = events.main_frame
@@ -414,7 +414,7 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
         raise CollectionError('Install websocket-client for the CDP backend') from exc
     profile = Path(profile).expanduser().resolve(strict=True)
     if not profile.is_dir() or not (profile/'Local State').is_file():
-        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first')
+        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first', detail='browser-profile-missing')
     if config.headless:
         raise CollectionError('Direct CDP backend requires headed Chrome')
     if not os.environ.get('DISPLAY'):

@@ -76,15 +76,15 @@ async def prepare_session(page, config, on_status=None):
             raise ChallengeError(f'HTTP {response.status}: Cloudflare のセキュリティ検証を検出しました。')
         check_status(response.status)
     if is_login_url(page.url):
-        raise SessionError('ログインまたはアカウント確認画面に移動しました。')
+        raise SessionError('ログインまたはアカウント確認画面に移動しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
     try:
         await page.get_by_test_id('SideNav_AccountSwitcher_Button').wait_for(state='visible', timeout=config.timeout_ms)
     except PatchrightTimeout as exc:
         if is_login_url(page.url):
-            raise SessionError('ログインまたはアカウント確認画面に移動しました。') from exc
+            raise SessionError('ログインまたはアカウント確認画面に移動しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification') from exc
         raise TransientError('ログイン済みの画面を確認できませんでした。') from exc
     if is_login_url(page.url):
-        raise SessionError('ログインまたはアカウント確認画面に移動しました。')
+        raise SessionError('ログインまたはアカウント確認画面に移動しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
     if on_status is not None:
         on_status('browser-ready')
     if config.start_at_ms > now_ms():
@@ -92,7 +92,7 @@ async def prepare_session(page, config, on_status=None):
             on_status('waiting-for-start')
         await wait_for_start(config.start_at_ms)
     if is_login_url(page.url):
-        raise SessionError('待機中にログイン状態が失効しました。')
+        raise SessionError('待機中にログイン状態が失効しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
 
 
 async def apply_storage_state(context, state):
@@ -219,7 +219,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             # Permanent failures take priority over retryable ones.
             raise next((e for e in failures if not isinstance(e, TransientError)), failures[0])
         if is_login_url(page.url):
-            raise SessionError('ログインまたはアカウント確認画面に移動しました。手動で確認してください。')
+            raise SessionError('ログインまたはアカウント確認画面に移動しました。手動で確認してください。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
 
     try:
         if on_status is not None:

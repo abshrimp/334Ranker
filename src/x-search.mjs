@@ -39,7 +39,7 @@ export function searchStatus(event){
  }
  if(typeof code!=='string'||!Object.hasOwn(labels,code))throw Error('Invalid search status code');
  const httpStatus=number(event.httpStatus)&&event.httpStatus>=400&&event.httpStatus<=599?event.httpStatus:null;
- const detail=['startup-timeout','chrome-exited','cdp-connect','profile-in-use','late-start','unsupported-backend','no-response','temporary-failure','missing-display','missing-binary','stale-profile','search-time-limit','no-new-posts','scroll-cap-or-unconfirmed-end'].includes(event.detail)?event.detail:null;
+ const detail=['startup-timeout','chrome-exited','cdp-connect','profile-in-use','late-start','unsupported-backend','no-response','temporary-failure','missing-display','missing-binary','stale-profile','search-time-limit','no-new-posts','scroll-cap-or-unconfirmed-end','browser-login-required','browser-session-unconfirmed','browser-profile-missing','account-verification'].includes(event.detail)?event.detail:null;
  return {message:labels[code]+(httpStatus?' (HTTP '+httpStatus+')':'')+(detail?' ('+detail+')':''),code,...(detail?{detail}:{}),...(httpStatus?{httpStatus}:{}),...(['page-open','early-page-open'].includes(code)&&number(event.startedAtMs)&&event.startedAtMs<=8640000000000000?{startedAtMs:event.startedAtMs}:{})};
 }
 export async function searchX(query,c,{onPage,onEarly,onStatus=message=>console.log('[search] '+message),startAtMs=null,earlyAtMs=null,clockOffsetMs=null,headless=true,screenshotDir=null,env=process.env,spawnProcess=spawn}={}){
