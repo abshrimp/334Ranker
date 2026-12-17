@@ -240,7 +240,12 @@ def session_state(cdp):
     result = cdp.call('Runtime.evaluate', {
         'expression': """({url: location.href, title: document.title,
             ready: document.readyState,
-            account: !!document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]')})""",
+            account: !!document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]'),
+            homeLink: !!document.querySelector('a[href="/home"]'),
+            notificationsLink: !!document.querySelector('a[href="/notifications"]'),
+            userCookie: document.cookie.split(';').some(c => c.trim().startsWith('twid=')),
+            csrfCookie: document.cookie.split(';').some(c => c.trim().startsWith('ct0='))
+            })""",
         'returnByValue': True})
     value = result.get('result', {}).get('value')
     return value if isinstance(value, dict) else {}
@@ -253,7 +258,17 @@ def signed_in(cdp):
         path = urlsplit(url).path.rstrip('/')
         detail = 'browser-login-required' if path in ('/login', '/i/flow/login') else 'account-verification'
         raise SessionError('Chrome moved to login or account verification', detail=detail)
-    return urlsplit(url).hostname == 'x.com' and state.get('account') is True
+    u = urlsplit(url)
+    if u.scheme != 'https' or u.hostname != 'x.com':
+        return False
+    if state.get('account') is True:
+        return True
+    # The current X UI may omit every data-testid attribute. Require both
+    # authenticated navigation signals and cookie-name presence, not values.
+    return (u.path.rstrip('/') in ('/home', '/search')
+            and state.get('ready') in ('interactive', 'complete')
+            and all(state.get(key) is True for key in
+                    ('homeLink', 'notificationsLink', 'userCookie', 'csrfCookie')))
 
 
 def confirm_session(cdp, events, status, timeout=5.0):
@@ -281,7 +296,8 @@ def save_session_diagnostic(cdp, profile, status, detail):
         # Never persist URL credentials, query strings or fragments.
         metadata = {'url': u.scheme + '://' + (u.hostname or '') + u.path,
                     'title': state.get('title'), 'ready': state.get('ready'),
-                    'account': state.get('account'), 'detail': detail}
+                    'account': state.get('account'), 'detail': detail,
+                    **{key: state.get(key) for key in ('homeLink', 'notificationsLink', 'userCookie', 'csrfCookie')}}
         (directory / 'page.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
         image = cdp.call('Page.captureScreenshot', {'format': 'png'})
         png = base64.b64decode(image['data'], validate=True)

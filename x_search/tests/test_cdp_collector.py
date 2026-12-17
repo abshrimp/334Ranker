@@ -356,3 +356,28 @@ def test_session_diagnostic_is_private_and_strips_url_query(tmp_path):
     assert json.loads((directory / 'page.json').read_text())['url'] == 'https://x.com/home'
     assert (directory / 'page.png').read_bytes() == png
     assert statuses == ['screenshot-saved']
+
+
+@pytest.mark.parametrize('overrides,expected', [
+    ({}, True),
+    ({'url': 'https://x.com/search?q=334'}, True),
+    ({'account': True, 'userCookie': False}, True),
+    ({'url': 'https://example.org/home'}, False),
+    ({'url': 'https://x.com/'}, False),
+    ({'ready': 'loading'}, False),
+    ({'homeLink': False}, False),
+    ({'notificationsLink': False}, False),
+    ({'userCookie': False}, False),
+    ({'csrfCookie': False}, False),
+])
+def test_signed_in_without_testid(overrides, expected):
+    from x_search.cdp_collector import signed_in
+    state = {'url': 'https://x.com/home', 'title': 'Home / X',
+             'ready': 'complete', 'account': False, 'homeLink': True,
+             'notificationsLink': True, 'userCookie': True, 'csrfCookie': True}
+    state.update(overrides)
+    class CDP:
+        def call(self, method, params):
+            assert method == 'Runtime.evaluate'
+            return {'result': {'value': state}}
+    assert signed_in(CDP()) is expected
