@@ -24,7 +24,7 @@ test('failed fallback preserves partial rows and suppresses completion',async()=
  assert.equal(result.exhausted,false);assert.deepEqual(result.rows.map(x=>x.id),['1','2']);assert.ok(!JSON.stringify(result).includes('private secret'));
 });
 test('access restrictions or clock failure do not trigger fallback',async()=>{
- for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'session-error'},{kind:'challenge-error'},{kind:'clock-error'}]){
+ for(const diagnostic of [{httpStatus:401},{httpStatus:403},{httpStatus:429},{kind:'session-error'},{kind:'session-error',detail:'account-verification'},{kind:'session-error',detail:'browser-login-required',httpStatus:401},{kind:'challenge-error'},{kind:'clock-error'}]){
   const result=await searchWithFallback({browser:async()=>({...p([]),diagnostic}),android:async()=>{throw Error('not called')}});
   assert.equal(result.diagnostic,diagnostic);
  }
@@ -34,7 +34,7 @@ test('access restriction reported before interrupted stream is preserved',async(
  assert.equal(result.diagnostic.httpStatus,403);
 });
 
-test('incomplete pagination never switches collection methods',async()=>{
+test('incomplete pagination switches to Android and keeps prior rows',async()=>{
  for(const browserResult of [
   {...p(['1']),reason:'scroll-cap-or-unconfirmed-end'},
   {...p(['1']),reason:'no-new-posts',diagnostic:{kind:'incomplete-search-error'}},
@@ -42,6 +42,14 @@ test('incomplete pagination never switches collection methods',async()=>{
  ]){
   let called=false;
   const result=await searchWithFallback({browser:async()=>browserResult,android:async()=>{called=true;return p(['2'],true);}});
-  assert.equal(called,false);assert.deepEqual(result,browserResult);
+  assert.equal(called,true);assert.equal(result.exhausted,true);assert.deepEqual(result.rows.map(r=>r.id),['1','2']);
+ }
+});
+
+test('browser-specific session failures switch to Android',async()=>{
+ for(const detail of ['browser-login-required','browser-session-unconfirmed','browser-profile-missing']){
+  let called=false;
+  const result=await searchWithFallback({browser:async({onStatus})=>{onStatus({code:'session-error',detail});return {...p([]),diagnostic:{kind:'session-error',detail}};},android:async()=>{called=true;return p(['2'],true);}});
+  assert.equal(called,true);assert.equal(result.exhausted,true);
  }
 });

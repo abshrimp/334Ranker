@@ -3,7 +3,9 @@ class CollectionError(Exception):
 
 
 class SessionError(CollectionError):
-    pass
+    def __init__(self, message, detail=None):
+        super().__init__(message)
+        self.detail = detail
 
 
 class TransientError(CollectionError):

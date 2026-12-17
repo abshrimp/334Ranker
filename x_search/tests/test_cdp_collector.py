@@ -298,3 +298,86 @@ def test_frozen_empty_early_snapshot_still_checks_access_restrictions():
     for code, kind in ((401, SessionError), (403, AccessError), (429, AccessError)):
         with pytest.raises(kind):
             events.handle(response(code))
+
+@pytest.mark.parametrize('values,recovered', [([False, False, True], True), ([False], False)])
+def test_session_recheck_bounded(monkeypatch, values, recovered):
+    import x_search.cdp_collector as mod
+    clock = [0.0]
+    statuses = []
+    answers = iter(values)
+    class Events:
+        def pump(self, seconds):
+            clock[0] += seconds
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(mod, 'signed_in', lambda cdp: next(answers, False))
+    if recovered:
+        mod.confirm_session(None, Events(), lambda code: statuses.append(code))
+        assert statuses == ['session-recheck', 'session-recovered']
+        assert clock[0] == 0.5
+    else:
+        with pytest.raises(SessionError) as err:
+            mod.confirm_session(None, Events(), lambda code: statuses.append(code))
+        assert err.value.detail == 'browser-session-unconfirmed'
+        assert clock[0] == 5.0
+        assert statuses == ['session-recheck']
+
+
+@pytest.mark.parametrize('url,detail', [
+    ('https://x.com/login', 'browser-login-required'),
+    ('https://x.com/account/access', 'account-verification'),
+    ('https://x.com/i/flow/verify', 'account-verification'),
+])
+def test_session_recheck_does_not_wait_on_explicit_login_or_verification(url, detail):
+    from x_search.cdp_collector import confirm_session
+    class CDP:
+        def call(self, *args):
+            return {'result': {'value': {'url': url, 'account': True}}}
+    class Events:
+        def pump(self, seconds):
+            assert seconds == 0
+    with pytest.raises(SessionError) as err:
+        confirm_session(CDP(), Events(), lambda code: pytest.fail(code))
+    assert err.value.detail == detail
+
+
+def test_session_diagnostic_is_private_and_strips_url_query(tmp_path):
+    import stat
+    from x_search.cdp_collector import save_session_diagnostic
+    png = b'\x89PNG\r\n\x1a\n'
+    class CDP:
+        def call(self, method, params):
+            if method == 'Runtime.evaluate':
+                return {'result': {'value': {'url': 'https://x.com/home?secret=1#fragment', 'title': 'Home / X', 'ready': 'complete', 'account': False}}}
+            return {'data': base64.b64encode(png).decode()}
+    statuses = []
+    save_session_diagnostic(CDP(), tmp_path, statuses.append, 'browser-session-unconfirmed')
+    directory, = tmp_path.iterdir()
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert json.loads((directory / 'page.json').read_text())['url'] == 'https://x.com/home'
+    assert (directory / 'page.png').read_bytes() == png
+    assert statuses == ['screenshot-saved']
+
+
+@pytest.mark.parametrize('overrides,expected', [
+    ({}, True),
+    ({'url': 'https://x.com/search?q=334'}, True),
+    ({'account': True, 'userCookie': False}, True),
+    ({'url': 'https://example.org/home'}, False),
+    ({'url': 'https://x.com/'}, False),
+    ({'ready': 'loading'}, False),
+    ({'homeLink': False}, False),
+    ({'notificationsLink': False}, False),
+    ({'userCookie': False}, False),
+    ({'csrfCookie': False}, False),
+])
+def test_signed_in_without_testid(overrides, expected):
+    from x_search.cdp_collector import signed_in
+    state = {'url': 'https://x.com/home', 'title': 'Home / X',
+             'ready': 'complete', 'account': False, 'homeLink': True,
+             'notificationsLink': True, 'userCookie': True, 'csrfCookie': True}
+    state.update(overrides)
+    class CDP:
+        def call(self, method, params):
+            assert method == 'Runtime.evaluate'
+            return {'result': {'value': state}}
+    assert signed_in(CDP()) is expected

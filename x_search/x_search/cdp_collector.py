@@ -12,6 +12,7 @@ import subprocess
 import socket
 import shutil
 import time
+import tempfile
 from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
@@ -173,7 +174,7 @@ class SearchEvents:
             if not frame.get('parentId'):
                 self.main_frame = frame.get('id')
                 if login_url(frame.get('url', '')):
-                    raise SessionError('Chrome moved to login or account verification')
+                    raise SessionError('Chrome moved to login or account verification', detail='browser-login-required' if urlsplit(frame.get('url', '')).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
         elif method == 'Network.responseReceived':
             response = p.get('response', {})
             url = urlsplit(response.get('url', ''))
@@ -235,11 +236,79 @@ def navigate(cdp, url):
         raise ResponseError('Chrome navigation failed')
     return result.get('loaderId')
 
-def signed_in(cdp):
+def session_state(cdp):
     result = cdp.call('Runtime.evaluate', {
-        'expression': "location.hostname === 'x.com' && !!document.querySelector('[data-testid=\"SideNav_AccountSwitcher_Button\"]')",
+        'expression': """({url: location.href, title: document.title,
+            ready: document.readyState,
+            account: !!document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]'),
+            homeLink: !!document.querySelector('a[href="/home"]'),
+            notificationsLink: !!document.querySelector('a[href="/notifications"]'),
+            userCookie: document.cookie.split(';').some(c => c.trim().startsWith('twid=')),
+            csrfCookie: document.cookie.split(';').some(c => c.trim().startsWith('ct0='))
+            })""",
         'returnByValue': True})
-    return result.get('result', {}).get('value') is True
+    value = result.get('result', {}).get('value')
+    return value if isinstance(value, dict) else {}
+
+
+def signed_in(cdp):
+    state = session_state(cdp)
+    url = state.get('url', '')
+    if login_url(url):
+        path = urlsplit(url).path.rstrip('/')
+        detail = 'browser-login-required' if path in ('/login', '/i/flow/login') else 'account-verification'
+        raise SessionError('Chrome moved to login or account verification', detail=detail)
+    u = urlsplit(url)
+    if u.scheme != 'https' or u.hostname != 'x.com':
+        return False
+    if state.get('account') is True:
+        return True
+    # The current X UI may omit every data-testid attribute. Require both
+    # authenticated navigation signals and cookie-name presence, not values.
+    return (u.path.rstrip('/') in ('/home', '/search')
+            and state.get('ready') in ('interactive', 'complete')
+            and all(state.get(key) is True for key in
+                    ('homeLink', 'notificationsLink', 'userCookie', 'csrfCookie')))
+
+
+def confirm_session(cdp, events, status, timeout=5.0):
+    """Wait for a transient DOM reload; never retry explicit access restrictions."""
+    end = time.monotonic() + timeout
+    events.pump(0)
+    if signed_in(cdp):
+        return
+    status('session-recheck')
+    while time.monotonic() < end:
+        events.pump(min(0.25, max(0, end - time.monotonic())))
+        if signed_in(cdp):
+            events.pump(0)
+            status('session-recovered')
+            return
+    raise SessionError('Session no longer confirmed', detail='browser-session-unconfirmed')
+
+
+def save_session_diagnostic(cdp, profile, status, detail):
+    """Keep sensitive page contents on the VM, never in Actions output."""
+    try:
+        directory = Path(tempfile.mkdtemp(prefix='.ranker-session-', dir=profile))
+        state = session_state(cdp)
+        u = urlsplit(state.get('url', ''))
+        # Never persist URL credentials, query strings or fragments.
+        metadata = {'url': u.scheme + '://' + (u.hostname or '') + u.path,
+                    'title': state.get('title'), 'ready': state.get('ready'),
+                    'account': state.get('account'), 'detail': detail,
+                    **{key: state.get(key) for key in ('homeLink', 'notificationsLink', 'userCookie', 'csrfCookie')}}
+        (directory / 'page.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
+        image = cdp.call('Page.captureScreenshot', {'format': 'png'})
+        png = base64.b64decode(image['data'], validate=True)
+        if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise ValueError('invalid PNG')
+        (directory / 'page.png').write_bytes(png)
+        status('screenshot-saved')
+    except Exception:
+        # Diagnostic failure must never replace the original session failure.
+        status('screenshot-skipped')
+
 
 def wait_until(events, at_ms):
     while at_ms is not None and at_ms > now_ms():
@@ -285,7 +354,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
         if signed_in(cdp):
             break
         if time.monotonic() >= end:
-            raise SessionError('Signed-in home page not confirmed; log in manually')
+            raise SessionError('Signed-in home page not confirmed; log in manually', detail='browser-session-unconfirmed')
     status('browser-ready')
     if config.early_at_ms is not None:
         if now_ms() > config.early_at_ms:
@@ -293,8 +362,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
         else:
             status('waiting-for-start')
             wait_until(events, config.early_at_ms)
-            if not signed_in(cdp):
-                raise SessionError('Session no longer confirmed')
+            confirm_session(cdp, events, status)
             reason = None
             try:
                 start_search(cdp, events, config, status, 'early-page-open')
@@ -324,9 +392,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     if config.start_at_ms and config.start_at_ms > now_ms():
         status('waiting-for-start')
         wait_until(events, config.start_at_ms)
-    events.pump(0)
-    if not signed_in(cdp):
-        raise SessionError('Session no longer confirmed')
+    confirm_session(cdp, events, status)
     # Same Chrome, same tab and same WebSocket. A new document loader separates phases.
     final = SearchEvents(cdp, config, on_progress, status)
     final.main_frame = events.main_frame
@@ -414,7 +480,7 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
         raise CollectionError('Install websocket-client for the CDP backend') from exc
     profile = Path(profile).expanduser().resolve(strict=True)
     if not profile.is_dir() or not (profile/'Local State').is_file():
-        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first')
+        raise SessionError('Use an existing dedicated Chrome profile; sign in manually first', detail='browser-profile-missing')
     if config.headless:
         raise CollectionError('Direct CDP backend requires headed Chrome')
     if not os.environ.get('DISPLAY'):
@@ -426,5 +492,8 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     try:
         # Startup retries end before the first X navigation. Never retry account or search failures.
         return run_search(cdp, config, on_progress, status, on_early)
+    except SessionError as exc:
+        save_session_diagnostic(cdp, profile, status, exc.detail)
+        raise
     finally:
         close_chrome(process, ws, cdp)
