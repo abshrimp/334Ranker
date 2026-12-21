@@ -39,6 +39,7 @@ def test_cdp_pacing_observes_deadlines_and_access_errors(monkeypatch, deadline, 
                         first_scroll_jitter_ms=500, scroll_batch_size=1, scroll_batch_pause_ms=1000)
     monkeypatch.setattr(config_module.random, 'randint', lambda low, high: high)
     monkeypatch.setattr(cdp_collector.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(cdp_collector, 'move_pointer', lambda cdp, config, rng, current, goal: goal)
 
     class Events:
         rows = {}
@@ -56,7 +57,7 @@ def test_cdp_pacing_observes_deadlines_and_access_errors(monkeypatch, deadline, 
         assert params['type'] == 'mouseWheel'
         log.append('wheel')
     def run():
-        return cdp_collector.scroll_search(SimpleNamespace(call=call), Events(), c,
+        return cdp_collector.scroll_search(SimpleNamespace(call=call, dispatch=lambda **params: call('Input.dispatchMouseEvent', params)), Events(), c,
                                           lambda *a, **kw: None, deadline)
     if restricted:
         with pytest.raises(AccessError):

@@ -6,6 +6,23 @@ import pytest
 from x_search.cdp_collector import check_status, decode_body, login_url, SearchEvents
 from x_search.errors import AccessError, ChallengeError, ResponseError, SessionError, TransientError
 
+# These tests exercise search scheduling, pagination and wheel pacing, rather
+# than pointer paths. Adapt the fake CDP transport to the dispatch interface.
+@pytest.fixture(autouse=True)
+def omit_pointer_path(monkeypatch):
+    import x_search.cdp_collector as mod
+    monkeypatch.setattr(mod, 'move_pointer', lambda cdp, config, rng, current, goal: goal)
+
+
+class FakeInputDispatch:
+    def dispatch(self, **params):
+        self.call('Input.dispatchMouseEvent', params)
+
+
+def fake_cdp(call):
+    return SimpleNamespace(call=call, dispatch=lambda **params: call('Input.dispatchMouseEvent', params))
+
+
 def timeline(instructions):
     return {'data': {'search_by_raw_query': {'search_timeline': {'timeline': {'instructions': instructions}}}}}
 
@@ -27,7 +44,7 @@ def test_http_failures(code,kind):
         check_status(200,{'CF-Mitigated':'challenge'})
 
 def test_search_events_only_process_completed_responses():
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params):
             assert method == 'Network.getResponseBody'
             assert params == {'requestId':'r'}
@@ -77,7 +94,7 @@ def test_stale_local_lock_is_left_to_chrome(tmp_path, monkeypatch):
         check_profile_lock(tmp_path)
 
 def test_early_and_final_loader_isolation():
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params):
             return {'body':json.dumps(timeline([{'type':'TimelineTerminateTimeline','direction':'Bottom'}]))}
     events=SearchEvents(FakeCDP(),SimpleNamespace(endpoint_keyword='SearchTimeline'),None,None)
@@ -93,29 +110,57 @@ def test_early_and_final_loader_isolation():
     assert events.pages==1
 
 
-def test_late_early_slot_still_waits_for_final(monkeypatch):
+@pytest.mark.parametrize('ready,expected_early', [
+    (500, 1000),    # Ready before the earliest start: wait.
+    (1000, 1000),   # Ready exactly on schedule.
+    (1001, 1001),   # Late readiness: start immediately.
+    (1999, 1999),   # Still before the deadline.
+    (2000, None),   # At the deadline: skip early, wait for final.
+    (2500, None),   # After the deadline but before final.
+    (3500, None),   # Final already due: no extra wait.
+])
+def test_early_search_waits_or_starts_on_readiness_until_deadline(monkeypatch, ready, expected_early):
     import x_search.cdp_collector as mod
-    calls=[]
-    class FakeCDP:
-        events=[]
-        def call(self, method, params=None):
-            return {}
+    calls = []
+    clock = [ready]
+
     class FakeEvents:
-        def __init__(self,*args):
-            self.pages=1;self.pending={};self.rows={};self.exhausted=True;self.main_frame='main'
-        def pump(self,seconds):
+        def __init__(self, *args):
+            self.pages = 1
+            self.pending = {}
+            self.rows = {}
+            self.exhausted = True
+            self.main_frame = 'main'
+
+        def pump(self, seconds):
             pass
-    monkeypatch.setattr(mod,'SearchEvents',FakeEvents)
-    monkeypatch.setattr(mod,'navigate',lambda *a:'home')
-    monkeypatch.setattr(mod,'signed_in',lambda *a:True)
-    monkeypatch.setattr(mod,'wait_until',lambda events,at:calls.append(('wait',at)))
-    monkeypatch.setattr(mod,'start_search',lambda cdp,events,config,status,code:calls.append(('search',code)))
-    monkeypatch.setattr(mod.time,'time_ns',lambda:2000*1000000)
-    config=CollectorConfig('334', early_at_ms=1000,start_at_ms=3000,timeout_ms=100,initial_wait_ms=0,max_scroll=0,response_timeout_ms=100)
-    cdp=FakeCDP()
-    assert mod.run_search(cdp,config,on_status=lambda code,**kw:calls.append(('status',code)))==[]
-    assert ('status','early-skipped') in calls
-    assert calls.index(('wait',3000))<calls.index(('search','page-open'))
+
+    def wait(events, at):
+        calls.append(('wait', at))
+        clock[0] = max(clock[0], at)
+
+    def start(cdp, events, config, status, code):
+        calls.append((code, clock[0]))
+
+    monkeypatch.setattr(mod, 'SearchEvents', FakeEvents)
+    monkeypatch.setattr(mod, 'navigate', lambda *a: 'home')
+    monkeypatch.setattr(mod, 'signed_in', lambda *a: True)
+    monkeypatch.setattr(mod, 'wait_until', wait)
+    monkeypatch.setattr(mod, 'start_search', start)
+    monkeypatch.setattr(mod, 'now_ms', lambda: clock[0])
+    config = CollectorConfig('334', early_at_ms=1000, start_at_ms=3000, timeout_ms=100,
+                             initial_wait_ms=0, initial_wait_jitter_ms=0, max_scroll=0)
+    assert mod.run_search(fake_cdp(lambda *a: {}),
+                          config, on_status=lambda code, **kw: calls.append(('status', code))) == []
+    if expected_early is None:
+        assert ('status', 'early-skipped') in calls
+        assert not any(code == 'early-page-open' for code, _ in calls)
+    else:
+        assert ('early-page-open', expected_early) in calls
+        assert ('status', 'early-skipped') not in calls
+    assert ('page-open', max(ready, 3000)) in calls
+    assert (('wait', 1000) in calls) == (ready < 1000)
+    assert (('wait', 3000) in calls) == (ready < 3000)
 
 
 @pytest.mark.parametrize('budget,expected', [(100, 2), (3, 1), (1, 0)])
@@ -123,7 +168,7 @@ def test_scroll_search_respects_terminal_response_and_early_deadline(monkeypatch
     import x_search.cdp_collector as mod
     clock = [0.0]
     calls = []
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params):
             assert method == 'Input.dispatchMouseEvent'
             calls.append(method)
@@ -146,7 +191,7 @@ def test_scroll_search_respects_terminal_response_and_early_deadline(monkeypatch
 def test_run_search_emits_all_early_pages_before_final(monkeypatch):
     import x_search.cdp_collector as mod
     calls = []
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params=None):
             if method == 'Input.dispatchMouseEvent':
                 calls.append('scroll')
@@ -192,7 +237,7 @@ def test_final_scroll_guard_stops_without_confirmed_end(monkeypatch):
     from x_search.errors import IncompleteSearchError
     clock = [0.0]
     calls = []
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params):
             calls.append(method)
     class FakeEvents:
@@ -223,7 +268,7 @@ def test_early_failure_is_optional_only_for_transient_or_no_response(monkeypatch
     calls, snapshots = [], []
     clock = [0.0]
 
-    class FakeCDP:
+    class FakeCDP(FakeInputDispatch):
         def call(self, method, params=None):
             return {}
 
@@ -416,7 +461,7 @@ def test_final_initial_wait_jitter(monkeypatch, jitter, extra):
     monkeypatch.setattr(mod, 'navigate', lambda *a: 'home')
     monkeypatch.setattr(mod, 'signed_in', lambda *a: True)
     monkeypatch.setattr(mod, 'start_search', start)
-    cdp = SimpleNamespace(call=lambda *a: {})
+    cdp = fake_cdp(lambda *a: {})
     config = CollectorConfig('334', initial_wait_ms=5000, initial_wait_jitter_ms=jitter)
     assert mod.run_search(cdp, config) == []
     assert waits == [(5000 + extra) / 1000, 0]
@@ -452,7 +497,7 @@ def test_scroll_jitter_samples_each_iteration_without_changing_delta_or_deadline
     monkeypatch.setattr(config_module.random, 'randint', randint)
     monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
     config = CollectorConfig('334', max_scroll=2, scroll_wait_ms=2000, scroll_wait_jitter_ms=400, scroll_px_jitter=0)
-    mod.scroll_search(SimpleNamespace(call=call), Events(), config, lambda *a, **kw: None, deadline=deadline)
+    mod.scroll_search(fake_cdp(call), Events(), config, lambda *a, **kw: None, deadline=deadline)
     assert waits == expected
     assert wheel == [config.scroll_px] * len(expected)
     if deadline is not None:
@@ -486,7 +531,7 @@ def test_scroll_distance_jitter(monkeypatch, jitter, expected):
 
     monkeypatch.setattr(config_module.random, 'randint', randint)
     config = CollectorConfig('334', max_scroll=2, scroll_wait_jitter_ms=0, scroll_px_jitter=jitter)
-    mod.scroll_search(SimpleNamespace(call=call), Events(), config, lambda *a, **kw: None)
+    mod.scroll_search(fake_cdp(call), Events(), config, lambda *a, **kw: None)
     assert wheel == expected
 
 

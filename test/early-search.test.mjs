@@ -1,16 +1,33 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {settings} from '../src/settings.mjs';
-import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
+import {earlySearchAt,browserPreparationAt,mergeSearchRows} from '../src/early-search.mjs';
 import {publishWinners} from '../src/winners.mjs';
 const target=1000000,scheduled=target+61000;
-test('early snapshot defaults to 3 seconds and is disabled for historical or late runs',()=>{
+test('early snapshot starts no earlier than 3 seconds and remains available until the deadline',()=>{
  const c=settings({});
  assert.equal(earlySearchAt(c,{target,scheduled,replay:false},target-120000),target+3000);
  assert.equal(earlySearchAt(c,{target,scheduled,replay:true},target),null);
- assert.equal(earlySearchAt(c,{target,scheduled,replay:false},target+3001),null);
+ assert.equal(earlySearchAt(c,{target,scheduled,replay:false},target+3001),target+3000);
+ assert.equal(earlySearchAt(c,{target,scheduled,replay:false},scheduled-1001),target+3000);
+ assert.equal(earlySearchAt(c,{target,scheduled,replay:false},scheduled-1000),null);
+ assert.equal(earlySearchAt(settings({EARLY_SEARCH_WAIT_MS:'60000'}),{target,scheduled,replay:false},target),null);
  assert.equal(earlySearchAt(settings({EARLY_SEARCH_WAIT_MS:'0'}),{target,scheduled,replay:false},target),null);
  assert.equal(earlySearchAt(settings({EARLY_SEARCH_WAIT_MS:'61000'}),{target,scheduled,replay:false},target),null);
+});
+test('SSH preparation randomizes within the inclusive 5–12 second lead window',()=>{
+ const c=settings({}), run={target,scheduled,replay:false};
+ for(const lead of [5000,8500,12000]){
+  assert.equal(browserPreparationAt(c,run,'ssh',(min,max)=>{
+   assert.deepEqual([min,max],[5000,12001]);return lead;
+  }),target-lead);
+ }
+ for(let i=0;i<100;i++){
+  const at=browserPreparationAt(c,run,'ssh');
+  assert.ok(Number.isInteger(at)&&at>=target-12000&&at<=target-5000);
+ }
+ assert.equal(browserPreparationAt(c,run,'local',()=>assert.fail('no random for local')),scheduled-120000);
+ assert.equal(browserPreparationAt(c,{...run,replay:true},'ssh',()=>assert.fail('no random for replay')),null);
 });
 test('merge by post ID and prefer latest visible data',()=>{
  assert.deepEqual(mergeSearchRows([{id:'1',displayName:'old'},{id:'2'}],[{id:'1',displayName:'new'},{id:'3'}]),[

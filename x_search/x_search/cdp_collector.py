@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .config import wait_with_jitter, scroll_with_jitter
+from .config import wait_with_jitter, scroll_with_jitter, scroll_pause_ms
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
@@ -415,13 +415,23 @@ def scroll_search(cdp, events, config, status, deadline=None):
     rng = getattr(config, 'rng', None) or __import__('random').Random(getattr(config, 'seed', None))
     # Neutral start, then move into the timeline column (center-ish of viewport).
     current = (80, 120)
-    current = move_pointer(cdp, config, rng, current, (500, 450))
     for i in range(config.max_scroll):
         if (events.exhausted and not events.pending) or guard.reason():
             break
+        pause = scroll_pause_ms(config, i) / 1000
         wait = wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms) / 1000
-        if deadline is not None and time.monotonic() + wait >= deadline:
+        limit = min(guard.deadline, deadline) if deadline is not None else guard.deadline
+        if time.monotonic() + pause + wait >= limit:
             break
+        if pause:
+            # Continue observing network errors during the cooldown.
+            events.pump(pause)
+            if (events.exhausted and not events.pending) or guard.reason() or time.monotonic() + wait >= limit:
+                break
+        if i == 0:
+            current = move_pointer(cdp, config, rng, current, (500, 450))
+            if time.monotonic() + wait >= limit:
+                break
         delta = scroll_with_jitter(config.scroll_px, config.scroll_px_jitter)
         cdp.dispatch(type='mouseWheel', x=current[0], y=current[1], deltaX=0, deltaY=delta)
         if deadline is not None:
@@ -448,12 +458,17 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             raise SessionError('Signed-in home page not confirmed; log in manually', detail='browser-session-unconfirmed')
     status('browser-ready')
     if config.early_at_ms is not None:
-        if now_ms() > config.early_at_ms:
+        early_deadline_ms = config.start_at_ms - 1000
+        if now_ms() < config.early_at_ms and now_ms() < early_deadline_ms:
+            status('waiting-for-start')
+            wait_until(events, min(config.early_at_ms, early_deadline_ms))
+        if now_ms() < early_deadline_ms:
+            confirm_session(cdp, events, status)
+        # A late browser startup can still collect the early snapshot as long
+        # as the final-search safety margin has not been reached.
+        if now_ms() >= early_deadline_ms:
             status('early-skipped', detail='late-start')
         else:
-            status('waiting-for-start')
-            wait_until(events, config.early_at_ms)
-            confirm_session(cdp, events, status)
             reason = None
             try:
                 start_search(cdp, events, config, status, 'early-page-open')
