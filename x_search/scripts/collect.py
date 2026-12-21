@@ -14,6 +14,11 @@ def main():
     parser.add_argument('--query', required=True)
     parser.add_argument('--session', default='x_session.json')
     parser.add_argument('--chrome-profile', help='Existing, manually signed-in dedicated Chrome profile; direct CDP backend')
+    parser.add_argument('--profile-dir', help='Dedicated persistent Patchright profile (opt-in)')
+    parser.add_argument('--profile-lock-timeout', type=int, default=30)
+    parser.add_argument('--force-storage-state', action='store_true')
+    parser.add_argument('--initial-wait-jitter', type=int, default=0)
+    parser.add_argument('--scroll-wait-jitter', type=int, default=0)
     parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--max-scroll', type=int, default=100)
@@ -32,6 +37,8 @@ def main():
     parser.add_argument('--early-at-ms', type=int, help='Early paginated snapshot, direct CDP only')
     parser.add_argument('--ranker', action='store_true', help='Emit NDJSON progress and final status for 334Ranker')
     args = parser.parse_args()
+    if args.chrome_profile and (args.profile_dir is not None or args.force_storage_state or args.profile_lock_timeout != 30):
+        parser.error('Persistent Patchright profile options are not supported by CDP.')
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format='%(levelname)s: %(message)s', stream=sys.stderr)
     def status(code, **fields):
@@ -43,7 +50,10 @@ def main():
             headless=args.headless, max_scroll=args.max_scroll, scroll_wait_ms=args.scroll_wait,
             scroll_px=args.scroll_px, max_retries=args.max_retries, retry_base_sec=args.retry_base,
             retry_max_sec=args.retry_max, timeout_ms=args.timeout,
-            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir, early_at_ms=args.early_at_ms)
+            response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir, early_at_ms=args.early_at_ms,
+            profile_dir=args.profile_dir, profile_lock_timeout_sec=args.profile_lock_timeout,
+            force_storage_state=args.force_storage_state, initial_wait_jitter_ms=args.initial_wait_jitter,
+            scroll_wait_jitter_ms=args.scroll_wait_jitter)
     except ValueError as exc:
         parser.error(str(exc))
     try:

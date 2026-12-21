@@ -17,6 +17,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
+from .config import wait_with_jitter
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
@@ -329,7 +330,7 @@ def scroll_search(cdp, events, config, status, deadline=None):
     for i in range(config.max_scroll):
         if (events.exhausted and not events.pending) or guard.reason():
             break
-        wait = config.scroll_wait_ms / 1000
+        wait = wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms) / 1000
         if deadline is not None and time.monotonic() + wait >= deadline:
             break
         cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':config.scroll_px})
@@ -397,7 +398,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
     final = SearchEvents(cdp, config, on_progress, status)
     final.main_frame = events.main_frame
     start_search(cdp, final, config, status, 'page-open')
-    final.pump(config.initial_wait_ms/1000)
+    final.pump(wait_with_jitter(config.initial_wait_ms, config.initial_wait_jitter_ms) / 1000)
     guard = scroll_search(cdp, final, config, status)
     end = time.monotonic()+config.response_timeout_ms/1000
     while final.pending and time.monotonic()<end:

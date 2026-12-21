@@ -160,6 +160,12 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `X_SEARCH_PREPARE_BEFORE_SECONDS` | 120 | 検索前の準備時間（秒） |
 | `X_SEARCH_MAX_SCROLL` | 100 | 最大スクロール数（安全上限。終端未確認なら集計不完全） |
 | `X_SEARCH_SCROLL_WAIT_MS` | 2500 | スクロール間隔（ms） |
+| `X_SEARCH_PROFILE_DIR` | 空 | 本番用 Patchright 永続プロファイル（空なら一時プロファイル） |
+| `X_SEARCH_TEST_PROFILE_DIR` | 空 | テスト専用プロファイル（空なら一時プロファイル） |
+| `X_SEARCH_PROFILE_LOCK_TIMEOUT_SEC` | 30 | プロファイルの排他ロック待機（秒、0〜3600） |
+| `X_SEARCH_FORCE_STORAGE_STATE` | false | セッション JSON を毎試行明示的に再注入 |
+| `X_SEARCH_INITIAL_WAIT_JITTER_MS` | 0 | 初期待機への追加 jitter 上限（ms、0〜60000） |
+| `X_SEARCH_SCROLL_WAIT_JITTER_MS` | 0 | スクロール間隔への追加 jitter 上限（ms、0〜60000） |
 | `X_OFFICIAL_SEARCH_ENABLED` | false | 公式API補完（SSH/CDP、任意・有料） |
 | `X_OFFICIAL_SEARCH_MAX_PAGES` | 3 | 公式APIのページ上限（1〜100） |
 | `TOP_N` | 30 | 画像掲載順位 |
@@ -168,6 +174,18 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `NEAR_RESULT_MS` | 10 | 近接記録の色分け閾値（ms、未満） |
 | `IMAGE_SCALE` | 3 | 画像倍率 |
 | `ARTIFACT_RETENTION_DAYS` | 30 | 成果物保持日数 |
+
+### Patchright 永続プロファイル（オプトイン）
+
+プロファイル関連の設定はローカル Patchright 専用です。SSH/CDP のプロファイルは従来どおり VM 側で管理します。
+リポジトリ内に置く場合は Git 管理外の `.x-search-profiles/live` と
+`.x-search-profiles/test` を推奨します。任意の別パスを使う場合はリポジトリ外に置くか、
+個別に Git 管理外としてください。認証情報を含むため、キャッシュや成果物にアップロードしないでください。
+GitHub-hosted runner のディスクはジョブ間で保持されないため、永続化は同一ジョブ内の試行に限られます。
+従来どおり初回起動に備えて `X_SEARCH_SESSION_JSON` を設定してください。
+
+jitter は両バックエンド共通で、負荷分散と一時的な通信障害の回避を目的とした追加待機（0〜設定値）です。既定値 0 では従来の固定待機となります。SSH で有効にする前に VM 側のコードも更新してください。
+X の非 API 自動化に関するルールは変わらず、これらの設定は凍結回避を保証するものではありません。
 
 <details>
 <summary>公式API補完（任意・有料）</summary>

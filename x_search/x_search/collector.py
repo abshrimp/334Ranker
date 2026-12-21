@@ -6,14 +6,15 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from contextlib import asynccontextmanager
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
 from .clock import now_ms
-from .config import CollectorConfig
+from .config import CollectorConfig, wait_with_jitter
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
-from .storage import load_session
+from .storage import load_session, has_valid_session_cookie
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('待機中にログイン状態が失効しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
 
 
-async def apply_storage_state(context, state):
+async def apply_storage_state(context, state, *, overwrite=False):
     """launch_persistent_context has no storage_state option; restore it manually."""
     cookies = state.get('cookies') or []
     if cookies:
@@ -108,10 +109,20 @@ async def apply_storage_state(context, state):
             if items:
                 origins[origin['origin']] = items
     if origins:
+        # On explicit reinjection, replace existing keys once per origin/tab.
+        # Later navigation must not overwrite localStorage changes made by the site.
+        if overwrite:
+            marker = json.dumps('x-search-reinject-' + uuid4().hex)
+            restore = (
+                ' if (sessionStorage.getItem(' + marker + ')) return;'
+                ' for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);'
+                ' sessionStorage.setItem(' + marker + ', "1");')
+        else:
+            restore = (' for (const [k, v] of Object.entries(s))'
+                       ' if (localStorage.getItem(k) === null) localStorage.setItem(k, v);')
         await context.add_init_script(
             '(() => { const s = ' + json.dumps(origins) + '[location.origin];'
-            ' if (!s) return; try { for (const [k, v] of Object.entries(s))'
-            ' if (localStorage.getItem(k) === null) localStorage.setItem(k, v); } catch (e) {} })();')
+            ' if (!s) return; try {' + restore + ' } catch (e) {} })();')
 
 
 async def capture_search_page(page, directory, name, on_status=None):
@@ -145,7 +156,44 @@ async def capture_search_page(page, directory, name, on_status=None):
             on_status('screenshot-skipped')
 
 
+@asynccontextmanager
+async def profile_directory(config):
+    if config.profile_dir is None:
+        path = tempfile.mkdtemp(prefix='x-search-profile-')
+        try:
+            yield path
+        finally:
+            shutil.rmtree(path, ignore_errors=True)
+        return
+
+    # flock is supported by the Linux/macOS runners. Keep the lock file in place:
+    # unlinking it would let a second process lock a different inode.
+    import fcntl
+    path = Path(config.profile_dir).expanduser().resolve()
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (path / '.x-search.lock').open('a') as lock:
+        deadline = time.monotonic() + config.profile_lock_timeout_sec
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransientError('永続プロファイルのロック取得がタイムアウトしました。')
+                await asyncio.sleep(min(remaining, 0.1))
+        # Closing the file releases the lock even on errors or cancellation.
+        yield str(path)
+
+
 async def _attempt(p, config, state, on_progress=None, on_status=None):
+    if on_status is not None:
+        on_status('browser-start')
+    async with profile_directory(config) as profile_dir:
+        return await _attempt_in_profile(p, config, state, profile_dir, on_progress, on_status)
+
+
+async def _attempt_in_profile(p, config, state, profile_dir, on_progress=None, on_status=None):
     collected = {}
     pending = set()
     failures = []
@@ -155,7 +203,6 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
     context = None
     page = None
     listening = False
-    profile_dir = None
     capture_prefix = f'{time.time_ns()}-{uuid4().hex[:8]}' if config.screenshot_dir else None
 
     async def capture(stage):
@@ -222,10 +269,6 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             raise SessionError('ログインまたはアカウント確認画面に移動しました。手動で確認してください。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
 
     try:
-        if on_status is not None:
-            on_status('browser-start')
-        # Fresh profile per attempt: the session comes only from storage_state.
-        profile_dir = tempfile.mkdtemp(prefix='x-search-profile-')
         context = await p.chromium.launch_persistent_context(
             user_data_dir=profile_dir,
             channel='chrome',
@@ -234,7 +277,13 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             timeout=config.timeout_ms,
             **config.extra_context_args,
         )
-        await apply_storage_state(context, state)
+        if config.profile_dir is None:
+            await apply_storage_state(context, state)
+        else:
+            if config.force_storage_state or not has_valid_session_cookie(await context.cookies()):
+                await apply_storage_state(context, load_session(config.session_path), overwrite=config.force_storage_state)
+            if on_status is not None:
+                on_status('session-validated')
         page = context.pages[0] if context.pages else await context.new_page()
         page.set_default_timeout(config.timeout_ms)
         if config.start_at_ms is not None:
@@ -253,7 +302,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
         check_failures()
         if response:
             check_status(response.status)
-        await page.wait_for_timeout(config.initial_wait_ms)
+        await page.wait_for_timeout(wait_with_jitter(config.initial_wait_ms, config.initial_wait_jitter_ms))
         await capture('02-initial')
         check_failures()
         guard = ScrollGuard(len(collected))
@@ -261,7 +310,7 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
             if (exhausted and not pending) or guard.reason():
                 break
             await page.mouse.wheel(0, config.scroll_px)
-            await page.wait_for_timeout(config.scroll_wait_ms)
+            await page.wait_for_timeout(wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms))
             await capture(f'03-scroll-{i + 1:03d}')
             check_failures()
             guard.observe(len(collected), bool(pending))
@@ -320,14 +369,14 @@ async def _attempt(p, config, state, on_progress=None, on_status=None):
                     await asyncio.wait_for(resource.close(), config.timeout_ms / 1000)
                 except (PatchrightError, asyncio.TimeoutError):
                     log.warning('ブラウザリソースの終了処理に失敗しました。')
-        if profile_dir is not None:
-            shutil.rmtree(profile_dir, ignore_errors=True)
 
 
 async def collect(config: CollectorConfig, on_progress=None, on_status=None) -> list[dict]:
-    state = load_session(config.session_path)
-    if on_status is not None:
-        on_status('session-validated')
+    state = None
+    if config.profile_dir is None:
+        state = load_session(config.session_path)
+        if on_status is not None:
+            on_status('session-validated')
     async with async_playwright() as p:
         delay = config.retry_base_sec
         for attempt in range(config.max_retries + 1):

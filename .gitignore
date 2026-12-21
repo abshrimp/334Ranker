@@ -29,3 +29,6 @@ x_session.json
 __pycache__/
 *.egg-info/
 .pytest_cache/
+
+# Dedicated persistent X profiles (contains authentication data)
+.x-search-profiles/

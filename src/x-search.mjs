@@ -48,11 +48,18 @@ export async function searchX(query,c,{onPage,onEarly,onStatus=message=>console.
  const retryMax=c.retryMaxDelayMs/1000;
  const retryBase=Math.min(retryMax,Math.max(0.001,c.retryBaseMs/1000));
  const shared=['--query',query,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
+ if(c.initialWaitJitterMs)shared.push('--initial-wait-jitter',String(c.initialWaitJitterMs));
+ if(c.scrollWaitJitterMs)shared.push('--scroll-wait-jitter',String(c.scrollWaitJitterMs));
  if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');shared.push('--start-at-ms',String(startAtMs));}
  if(earlyAtMs!==null){if(!Number.isSafeInteger(earlyAtMs)||earlyAtMs<0||startAtMs===null||earlyAtMs>=startAtMs)throw Error('Invalid early search start time');shared.push('--early-at-ms',String(earlyAtMs));}
  if(backend==='ssh'&&startAtMs!==null)shared.push('--clock-max-error-ms',String(c.clockMaxErrorMs??500));
  const args=['-m','scripts.collect','--ranker','--session',session,...shared];
  if(headless)args.push('--headless');
+ if(backend==='local'){
+  const profile=(c.mode??env.RUN_MODE)==='test'?c.testProfileDir:c.profileDir;
+  if(profile)args.push('--profile-dir',resolve(profile),'--profile-lock-timeout',String(c.profileLockTimeoutSec??30));
+  if(c.forceStorageState)args.push('--force-storage-state');
+ }
  if(screenshotDir)args.push('--screenshot-dir',resolve(screenshotDir));
  // Remote session, browser mode and diagnostic paths are controlled by the VM.
  const launch=backend==='ssh'?sshCollector(shared,env):{command:env.X_SEARCH_PYTHON||'python3',args};

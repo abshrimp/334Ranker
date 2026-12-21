@@ -35,3 +35,41 @@ def test_vm_clock_requires_synchronized_status():
     assert verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=0,stdout='yes\n'))
     assert not verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=0,stdout='no\n'))
     assert not verify_vm_clock(lambda *a,**k: SimpleNamespace(returncode=1,stdout='yes\n'))
+
+
+def test_wait_jitter_options_are_optional_and_forwarded():
+    assert not any('jitter' in value for value in collector_args(request(), 100))
+    args = collector_args(request('--initial-wait-jitter', '400', '--scroll-wait-jitter', '60000'), 100)
+    assert '--initial-wait-jitter=400' in args
+    assert '--scroll-wait-jitter=60000' in args
+
+
+@pytest.mark.parametrize('flag', ['--initial-wait-jitter', '--scroll-wait-jitter'])
+@pytest.mark.parametrize('value', ['-1', '60001', '0.5', 'nan', 'inf'])
+def test_rejects_invalid_wait_jitter(flag, value):
+    with pytest.raises(ValueError):
+        collector_args(request(flag, value), 100)
+
+
+def test_cdp_cli_accepts_jitter():
+    # Like ssh_collect.py, launch with x_search/ as cwd so the real package
+    # is loaded rather than the repository's outer namespace directory.
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    code = """
+import sys
+from scripts import collect
+from x_search import cdp_collector
+def fake(config, *args, **kwargs):
+    assert (config.initial_wait_jitter_ms, config.scroll_wait_jitter_ms) == (500, 200)
+    return []
+cdp_collector.collect_cdp = fake
+sys.argv = ['collect', '--query', '334', '--chrome-profile', '/dedicated/profile',
+            '--initial-wait-jitter', '500', '--scroll-wait-jitter', '200']
+sys.exit(collect.main())
+"""
+    result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

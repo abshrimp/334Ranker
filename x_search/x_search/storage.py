@@ -12,14 +12,23 @@ def validate_session(state):
         raise SessionError('storage_state の形式が不正です（cookies / origins が必要）。')
     if not all(isinstance(c, dict) for c in state['cookies']):
         raise SessionError('Cookie の形式が不正です。')
-    for c in state['cookies']:
+    if has_valid_session_cookie(state['cookies']):
+        return state
+    raise SessionError('有効期限内の X ログイン Cookie がありません。再ログインしてください。')
+
+
+def has_valid_session_cookie(cookies):
+    """Check local cookie metadata only; server-side validity is not guaranteed."""
+    for c in cookies:
+        if not isinstance(c, dict):
+            continue
         domain = c.get('domain', '')
         expires = c.get('expires', -1)
         if (c.get('name') == 'auth_token' and c.get('value') and
                 isinstance(domain, str) and domain.lstrip('.').lower() in ('x.com', 'twitter.com') and
                 isinstance(expires, (int, float)) and (expires == -1 or expires > time.time())):
-            return state
-    raise SessionError('有効期限内の X ログイン Cookie がありません。再ログインしてください。')
+            return True
+    return False
 
 
 def load_session(path):
