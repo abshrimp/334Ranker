@@ -1,1 +1,1 @@
-{"event": "failure", "elapsed_ms": 5.472, "reason": "QAError: isolated loopback activation failed: Cannot open netlink socket: Operation not permitted"}
+{"event": "failure", "elapsed_ms": 0.033, "reason": "isolated gateway/namespace setup failed: PermissionError: 1"}

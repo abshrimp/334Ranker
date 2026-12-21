@@ -1,8 +1,8 @@
 {
   "status": "failed",
-  "target": "http://127.0.0.1:8080/",
+  "target": "https://x.ebii.net/",
   "seed": 334,
   "network_isolation": false,
   "checks": {},
-  "error": "QAError: isolated loopback activation failed: Cannot open netlink socket: Operation not permitted"
+  "error": "isolated gateway/namespace setup failed: PermissionError: 1"
 }

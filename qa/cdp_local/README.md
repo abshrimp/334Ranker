@@ -1,91 +1,81 @@
-# MC-QA-CDP-001 — local CDP input fixture
+# MC-QA-CDP-001 — dedicated hosted CDP test fixture
 
-Standalone Linux quality-assurance harness for the static fixture at
-`http://127.0.0.1:8080/`. It is **not** part of the 334Ranker collectors, does
-not import them, and has no option to select an external website, session
-file, existing browser profile, or remote CDP endpoint.
+This independent Linux QA harness is restricted to
+`https://x.ebii.net/`, a dedicated operator-owned mock UI planned outside this
+repository. It never integrates with production X collection. No fixture HTML,
+existing browser profile, authentication credentials or configurable target URL
+are included. Run only once the dedicated site is deployed and ready for QA.
 
-## Requirements and setup
+## Page contract
 
-- Linux with unprivileged user/network namespaces enabled, `unshare`, and
-  iproute2 (`ip`). The namespace must permit bringing its loopback interface up.
-- A working, sandboxed Google Chrome or Chromium executable on PATH.
-- Python 3.10+ and `websocket-client`.
+The developer of the mock site should provide:
 
-Install dependencies on the host before the isolated run:
+- The root page at `https://x.ebii.net/`, with TLS and same-origin assets only.
+- The root element marked with `data-qa-fixture="cdp-input-v1"`.
+- A visible test button `#target` and a scrollable element `#scrollbox`; both
+  must be wholly visible in a 900 × 700 test viewport, with at least 40 CSS px
+  clearance to the right of the button for the boundary test.
+- The button must cause no real external interaction or irreversible action.
+- `window.qaReset()` clears event records, click count and scroll position.
+- `window.qaSnapshot()` returns an object with `events` (array), `clicks`
+  (number), `ticks` (a periodically increasing number), and `scrollTop`
+  (number). Each event record contains `type`, `x`, `y`, and optionally
+  `t_ms`, `delta_y`, and `target`. Log pointermove, pointerenter,
+  pointerleave, click, wheel, and scroll events. Pointer enter/leave must refer
+  to the test button.
+- No login, CDN, external images, analytics, redirects, or third-party
+  resources. This harness will reject other origins or document navigation.
+
+The runner checks the fixture marker and API before emitting test input,
+reads element geometry from the page, and stops on failed assertions.
+
+## Setup and run
+
+Requirements: Linux with unprivileged user/network namespaces and iproute2
+(`ip`); working sandboxed Chrome or Chromium on PATH; Python 3.10+ and
+websocket-client. Install dependencies on the host:
 
 ```bash
 python -m pip install websocket-client pytest
-```
-
-From the repository root:
-
-```bash
 python qa/cdp_local/run.py
 python -m pytest qa/cdp_local/tests
 ```
 
-The runner creates a fresh unprivileged network namespace, enables only its
-loopback interface, and verifies interface and route configuration before
-starting the fixture and Chrome. No external interfaces are available. Browser
-requests are additionally restricted to the exact fixture URL and its local
-favicon by CDP Fetch; unexpected URLs stop the test. There is no fallback to
-the ordinary host network, no existing Chrome profile, and no browser
-sandbox-disabling switch. On a machine where isolation cannot be established,
-the runner generates a failure report without starting Chrome.
+The browser runs in a fresh network namespace with only loopback active.
+A filesystem Unix socket connects a loopback proxy to a host-side gateway
+that only accepts CONNECT for `x.ebii.net:443` and only connects to publicly
+routable resolved addresses. Chrome validates TLS normally. CDP Fetch
+independently rejects any request outside the exact HTTPS origin and rejects
+unexpected document navigations. No ordinary-network fallback or sandbox
+bypass is provided. The gateway allows traffic to the dedicated QA host, not
+to any other websites. Host-side DNS lookup is needed for that host.
 
 ## Configuration
 
-`config.json` is the default. All six features have independent boolean
-switches. The base pointer movement is a straight line if the curve switch is
-off. The fixture button lies near the fixed pointer target; an overshoot crosses
-its right edge so leave and re-entry events can be tested.
+`config.json` defines the seed, independent feature switches and bounded
+parameters. Unknown keys and invalid ranges are rejected.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | seed | 334 | Reproducible input plan |
-| bezier_enabled | true | Quadratic trajectory with randomized control point |
-| noise_enabled | true | Intermediate coordinate perturbation |
-| overshoot_enabled | true | Cross the fixture button edge and return |
-| pause_enabled | true | Timer-state validation during a bounded idle interval |
-| scroll_enabled | true | Scroll fixture panel and validate events and position |
-| click_enabled | true | Click fixture button and validate event count |
-| steps_min / steps_max | 8 / 16 | Number of move events before optional overshoot |
+| bezier_enabled / noise_enabled / overshoot_enabled | true | Curve, coordinate perturbation and button-boundary test |
+| pause_enabled / scroll_enabled / click_enabled | true | Timer, scrolling and button-event tests |
+| steps_min / steps_max | 8 / 16 | Number of test movement events |
 | control_offset_px / noise_px / overshoot_px | 30 / 2 / 12 | Spatial bounds in CSS pixels |
 | step_wait_min_ms / step_wait_max_ms | 10 / 30 | Inter-event delay bounds |
-| pause_min_ms / pause_max_ms | 100 / 250 | Idle interval bounds |
+| pause_min_ms / pause_max_ms | 100 / 250 | Timer interval bounds |
 | scroll_rounds | 2 | Number of wheel inputs |
 | scroll_min_px / scroll_max_px | 120 / 240 | Wheel delta bounds |
 
-Unknown keys, invalid types, out-of-range values and inverted ranges are rejected.
-The target and browser URL are not configurable. The seed makes the **planned**
-input sequence repeatable; OS/browser scheduling and actual event timestamps are
-not expected to be identical.
+Seed reproduces the planned inputs, not browser timing or wall-clock timestamps.
 
 ## Results
 
-The default output directory is `results/cdp-local-qa/` (Git-ignored).
-Use `--output` to choose another local directory.
-
-- `events.jsonl`: ordered input/DOM events, elapsed times, coordinates, fixture
-  assertions, and failure details.
-- `report.json`: target, seed, isolation status, per-case results, final status,
-  and safe failure reason.
-
-Both output files are replaced on each run. A failed assertion or unexpected URL
-produces a nonzero exit status. Ctrl+C stops the test; browser and server cleanup
-is performed on exit.
-
-The isolated runner is intentionally separate from PR #22's production request
-pacing. No change to the X search path is required.
-
-## Verification in the development environment
-
-The included `verification/blocked-report.json` and
-`verification/blocked-events.jsonl` are the actual startup failure from the
-development environment, not successful browser-event logs. The environment
-denied activating the isolated loopback interface; the runner correctly stopped
-before starting Chrome. A full real-browser run on a Linux host meeting the
-requirements above remains necessary for acceptance. The mocked unit tests
-cover deterministic input planning, switches, assertions, URL rejection and
-fail-closed isolation.
+Output: `results/cdp-local-qa/` (Git-ignored), or specify `--output`.
+Each run replaces `events.jsonl` (input and DOM events, assertion results)
+and `report.json` (status, seed, isolation status and per-case checks).
+Failures return a nonzero exit code and clean up the browser/gateway.
+The included verification log is a real blocked startup, not a successful
+browser test. The development environment could not establish isolated execution;
+no connection to the hosted fixture was attempted. A real browser test awaits
+deployment of the dedicated page and a supported Linux host.

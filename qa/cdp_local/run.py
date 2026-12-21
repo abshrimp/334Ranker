@@ -1,10 +1,14 @@
-"""Standalone input-event QA for a single isolated loopback fixture.
+"""Standalone input-event QA for the dedicated x.ebii.net fixture.
 
-No X URLs, credentials, production collectors, or configurable remote targets.
+No production X URLs, credentials, collectors, or configurable remote targets.
 The browser is launched only after Linux network isolation is verified.
 """
 import argparse
 import json
+import ipaddress
+import select
+import socket
+import socketserver
 import os
 from pathlib import Path
 import random
@@ -14,13 +18,12 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 ROOT = Path(__file__).resolve().parent
-TARGET = 'http://127.0.0.1:8080/'
-ALLOWED = {TARGET, TARGET + 'favicon.ico'}
+TARGET_HOST = 'x.ebii.net'
+TARGET = 'https://x.ebii.net/'
 SWITCHES = ('bezier_enabled', 'noise_enabled', 'overshoot_enabled',
             'pause_enabled', 'scroll_enabled', 'click_enabled')
 BOUNDS = {
@@ -73,30 +76,91 @@ class Recorder:
         (self.output / 'report.json').write_text(json.dumps(fields, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 
 
-def fixture_handler(recorder):
-    class Fixture(BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.headers.get('Host') != '127.0.0.1:8080':
-                self.send_error(403)
+def allowed_url(url):
+    try:
+        parsed = urlsplit(url)
+        return (parsed.scheme == 'https' and parsed.hostname == TARGET_HOST
+                and parsed.port in (None, 443) and parsed.username is None
+                and parsed.password is None)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def relay(a, b):
+    while True:
+        readable, _, _ = select.select([a, b], [], [], 30)
+        if not readable:
+            return
+        for source in readable:
+            data = source.recv(65536)
+            if not data:
                 return
-            if self.path == '/favicon.ico':
-                self.send_response(204)
-                self.end_headers()
+            (b if source is a else a).sendall(data)
+
+
+def connect_target():
+    # Resolve only the fixed QA host, never accept a private or loopback address.
+    for family, kind, proto, _, address in socket.getaddrinfo(TARGET_HOST, 443, type=socket.SOCK_STREAM):
+        if not ipaddress.ip_address(address[0]).is_global:
+            continue
+        candidate = socket.socket(family, kind, proto)
+        candidate.settimeout(10)
+        try:
+            candidate.connect(address)
+            return candidate
+        except OSError:
+            candidate.close()
+    raise QAError('QA host unavailable or not publicly routable')
+
+
+def valid_connect(header):
+    return header.split(b'\r\n', 1)[0] in (
+        b'CONNECT x.ebii.net:443 HTTP/1.1', b'CONNECT x.ebii.net:443 HTTP/1.0')
+
+
+class Gateway(socketserver.StreamRequestHandler):
+    """Host-side gateway: only CONNECT to the fixed QA origin is accepted."""
+    def handle(self):
+        self.request.settimeout(10)
+        try:
+            header = bytearray()
+            while b'\r\n\r\n' not in header and len(header) < 8192:
+                part = self.request.recv(1024)
+                if not part:
+                    return
+                header.extend(part)
+            if b'\r\n\r\n' not in header or not valid_connect(header):
+                self.request.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
                 return
-            if self.path != '/':
-                self.send_error(404)
+            _, extra = bytes(header).split(b'\r\n\r\n', 1)
+            with connect_target() as upstream:
+                self.request.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+                if extra:
+                    upstream.sendall(extra)
+                relay(self.request, upstream)
+        except (OSError, QAError):
+            return
+
+
+def bridge_handler(socket_path):
+    class Bridge(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gateway:
+                    gateway.settimeout(10)
+                    gateway.connect(socket_path)
+                    relay(self.request, gateway)
+            except OSError:
                 return
-            data = (ROOT/'fixture.html').read_bytes()
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
-            self.send_header('Content-Length', str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            recorder.event('fixture-served', path='/')
-        def log_message(self, *_):
-            pass
-    return Fixture
+    return Bridge
+
+
+class UnixGateway(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+class LoopbackBridge(socketserver.ThreadingTCPServer):
+    daemon_threads = True
 
 
 def verify_namespace(parent_ns):
@@ -113,7 +177,7 @@ def verify_namespace(parent_ns):
 
 
 def plan_fixture_moves(config, rng, start, goal):
-    """Generate test inputs for the static local fixture, not a production collector."""
+    """Generate test inputs for the dedicated QA fixture, not a production collector."""
     x0, y0 = start
     x1, y1 = goal
     offset = config['control_offset_px'] if config['bezier_enabled'] else 0
@@ -158,7 +222,7 @@ class LocalCDP:
         method, p = item.get('method'), item.get('params', {})
         if method == 'Fetch.requestPaused':
             url = p.get('request', {}).get('url')
-            if url in ALLOWED:
+            if allowed_url(url):
                 self.send('Fetch.continueRequest', {'requestId': p['requestId']})
             else:
                 self.send('Fetch.failRequest', {'requestId': p['requestId'], 'errorReason': 'BlockedByClient'})
@@ -222,12 +286,14 @@ def run_cases(cdp, config, recorder, results=None):
     res = cdp.call('Page.navigate', {'url': TARGET})
     if res.get('errorText'):
         raise QAError('fixture navigation failed')
-    wait_for(cdp, lambda: cdp.evaluate("typeof window.qaSnapshot === 'function'"))
+    wait_for(cdp, lambda: cdp.evaluate("document.documentElement.dataset.qaFixture === 'cdp-input-v1' && typeof window.qaSnapshot === 'function' && typeof window.qaReset === 'function'"))
     check('fixture-url', cdp.evaluate('location.href') == TARGET)
     cdp.dispatch(type='mouseMoved', x=80, y=120)
     cdp.evaluate('window.qaReset()')
     # The target geometry is fixed in the local test fixture.
     geometry = cdp.evaluate("(() => {const r=document.querySelector('#target').getBoundingClientRect();return [r.right-2,r.top+r.height/2]})()")
+    check('target-geometry', isinstance(geometry, list) and len(geometry) == 2
+          and 8 <= geometry[0] <= 850 and 8 <= geometry[1] <= 600)
     goal = tuple(geometry)
     path = plan_fixture_moves(config, rng, (80, 120), goal)
     for x, y, delay_ms in path:
@@ -253,8 +319,11 @@ def run_cases(cdp, config, recorder, results=None):
         cdp.dispatch(type='mouseReleased', x=x, y=y, button='left', clickCount=1)
         check('click', cdp.evaluate('window.qaSnapshot().clicks') == 1)
     if config['scroll_enabled']:
+        scroll_geometry = cdp.evaluate("(() => {const r=document.querySelector('#scrollbox').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+        check('scroll-geometry', isinstance(scroll_geometry, list) and len(scroll_geometry) == 2
+              and 0 <= scroll_geometry[0] <= 850 and 0 <= scroll_geometry[1] <= 600)
         for i in range(config['scroll_rounds']):
-            cdp.dispatch(type='mouseWheel', x=300, y=380, deltaX=0,
+            cdp.dispatch(type='mouseWheel', x=scroll_geometry[0], y=scroll_geometry[1], deltaX=0,
                          deltaY=rng.randint(config['scroll_min_px'], config['scroll_max_px']))
             wait_for(cdp, lambda: sum(e['type']=='wheel' for e in cdp.evaluate('window.qaSnapshot().events')) >= i+1)
         wait_for(cdp, lambda: cdp.evaluate('window.qaSnapshot().scrollTop') > 0)
@@ -266,7 +335,7 @@ def run_cases(cdp, config, recorder, results=None):
     return results
 
 
-def isolated_run(config, output, parent_ns):
+def isolated_run(config, output, parent_ns, gateway_path=None):
     recorder = Recorder(output)
     process = server = ws = None
     report = {'status': 'failed', 'target': TARGET, 'seed': config['seed'], 'network_isolation': False, 'checks': {}}
@@ -284,7 +353,9 @@ def isolated_run(config, output, parent_ns):
                        if (p := shutil.which(name))), None)
         if not binary:
             raise QAError('Chrome/Chromium was not found')
-        server = ThreadingHTTPServer(('127.0.0.1', 8080), fixture_handler(recorder))
+        if not gateway_path:
+            raise QAError('missing restricted QA gateway')
+        server = LoopbackBridge(('127.0.0.1', 0), bridge_handler(gateway_path))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         with tempfile.TemporaryDirectory(prefix='local-cdp-qa-') as profile:
@@ -292,7 +363,9 @@ def isolated_run(config, output, parent_ns):
                 process = subprocess.Popen([binary, '--headless=new', '--no-first-run', '--no-default-browser-check',
                     '--disable-background-networking', '--disable-component-update', '--disable-sync',
                     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-                    '--window-size=900,700', '--user-data-dir='+profile, 'about:blank'],
+                    '--window-size=900,700', '--user-data-dir='+profile, '--disable-quic',
+                    '--proxy-server=http://127.0.0.1:'+str(server.server_address[1]),
+                    '--proxy-bypass-list=<-loopback>', 'about:blank'],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 marker = Path(profile)/'DevToolsActivePort'
                 deadline = time.monotonic()+15
@@ -338,17 +411,18 @@ def isolated_run(config, output, parent_ns):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Isolated loopback-only CDP fixture QA')
+    parser = argparse.ArgumentParser(description='Isolated fixed-origin CDP fixture QA')
     parser.add_argument('--config', type=Path, default=ROOT/'config.json')
     parser.add_argument('--output', type=Path, default=ROOT.parents[1]/'results'/'cdp-local-qa')
     parser.add_argument('--inside-namespace', help=argparse.SUPPRESS)
+    parser.add_argument('--gateway-socket', help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         config = load_config(args.config)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if args.inside_namespace:
-        return isolated_run(config, args.output, args.inside_namespace)
+        return isolated_run(config, args.output, args.inside_namespace, args.gateway_socket)
     if sys.platform != 'linux':
         parser.error('Linux network namespace is required')
     parent_ns = os.readlink('/proc/self/ns/net')
@@ -362,14 +436,27 @@ def main():
     command = ['unshare', '--user', '--map-current-user', '--net', '--',
                sys.executable, str(Path(__file__).resolve()), '--config', str(args.config.resolve()),
                '--output', str(args.output.resolve()), '--inside-namespace', parent_ns]
-    try:
-        result = subprocess.run(command, env=env)
-    except OSError:
-        result = None
+    result = None
+    failure_reason = 'network namespace could not start'
+    # Unix pathname sockets cross network namespaces without exposing another
+    # network interface. The gateway accepts exactly one HTTPS authority.
+    with tempfile.TemporaryDirectory(prefix='qa-gateway-') as directory:
+        gateway_path = str(Path(directory)/'gateway.sock')
+        try:
+            with UnixGateway(gateway_path, Gateway) as gateway:
+                thread = threading.Thread(target=gateway.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    result = subprocess.run(command + ['--gateway-socket', gateway_path], env=env)
+                finally:
+                    gateway.shutdown()
+        except OSError as exc:
+            result = None
+            failure_reason = 'isolated gateway/namespace setup failed: ' + type(exc).__name__ + ': ' + str(exc.errno)
     if result is None or not (args.output/'report.json').is_file():
         recorder = Recorder(args.output)
-        recorder.event('failure', reason='network namespace could not start')
-        recorder.report(status='failed', target=TARGET, seed=config['seed'], network_isolation=False, checks={}, error='network namespace could not start')
+        recorder.event('failure', reason=failure_reason)
+        recorder.report(status='failed', target=TARGET, seed=config['seed'], network_isolation=False, checks={}, error=failure_reason)
         recorder.close()
         return 1
     return result.returncode

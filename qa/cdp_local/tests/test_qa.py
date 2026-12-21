@@ -51,7 +51,7 @@ def test_external_request_blocked_and_stops(tmp_path):
     recorder.close()
 
 
-def test_exact_local_origin_only(tmp_path):
+def test_exact_qa_origin_only(tmp_path):
     recorder=qa.Recorder(tmp_path)
     ws=Mock()
     cdp=qa.LocalCDP(ws, recorder)
@@ -86,7 +86,7 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
         def call(self,*args):
             return {}
         def evaluate(self, expression):
-            if expression.startswith('typeof'):
+            if expression.startswith('document.documentElement.dataset.qaFixture'):
                 return True
             if expression=='location.href':
                 return qa.TARGET
@@ -94,7 +94,7 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
                 self.events=[]
                 return None
             if expression.startswith('(() =>'):
-                return [528,152]
+                return [300,380] if '#scrollbox' in expression else [528,152]
             if expression.endswith('.ticks'):
                 self.ticks+=1
                 return self.ticks
@@ -126,3 +126,23 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
     for key in ('overshoot-reentry','timer-progress','click','scroll'):
         assert (key in assertions)==enabled
     recorder.close()
+
+
+@pytest.mark.parametrize('url,allowed', [
+    ('https://x.ebii.net/', True), ('https://x.ebii.net/assets/main.css', True),
+    ('https://x.ebii.net:443/file', True), ('https://x.com/', False),
+    ('https://x.ebii.net.evil.invalid/', False), ('http://x.ebii.net/', False),
+    ('https://x.ebii.net:444/', False), ('https://user@x.ebii.net/', False),
+])
+def test_origin_allowlist(url, allowed):
+    assert qa.allowed_url(url) is allowed
+
+
+@pytest.mark.parametrize('line,allowed', [
+    (b'CONNECT x.ebii.net:443 HTTP/1.1', True),
+    (b'CONNECT x.com:443 HTTP/1.1', False),
+    (b'CONNECT x.ebii.net:80 HTTP/1.1', False),
+    (b'GET https://x.ebii.net/ HTTP/1.1', False),
+])
+def test_gateway_authority(line, allowed):
+    assert qa.valid_connect(line+b'\r\n\r\n') is allowed
