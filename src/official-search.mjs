@@ -48,9 +48,9 @@ export function buildExclusionQuery(keyword,ranking){
  return {query,excluded,knownIds:new Set(unique.keys()),omitted:unique.size-excluded.length};
 }
 
-export function officialPlan(report,target,cutoff,c){
+export function officialPlan(report,target,cutoff,c,{fullWindow=false}={}){
  const start=Math.floor(target/1000)*1000;
- const end=start+1000;
+ const end=fullWindow?Math.floor(cutoff/1000)*1000+1000:start+1000;
  const boundary=Math.min(cutoff,end-1)-target;
  return {...buildExclusionQuery(c.keyword,report.ranking),
   startTime:new Date(start).toISOString().replace('.000Z','Z'),
@@ -58,12 +58,12 @@ export function officialPlan(report,target,cutoff,c){
 }
 
 // Public posts only. Retry transient read failures, never access restrictions.
-export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch,wait,log=()=>{}}={}){
+export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch,wait,log=()=>{},fullWindow=false}={}){
  if(!token)throw Error('Missing X_BEARER_TOKEN for official supplement');
- const plan=officialPlan(report,target,cutoff,c);
+ const plan=officialPlan(report,target,cutoff,c,{fullWindow});
  const rows=new Map(),tokens=new Set();
  let next=null,pages=0,received=0,requests=0;
- const attempts=c.readAttempts??3,limit=c.officialMaxPages??PAGE_LIMIT;
+ const attempts=c.readAttempts??3,limit=fullWindow?(c.officialFallbackMaxPages??100):(c.officialMaxPages??PAGE_LIMIT);
  log(`Plan: ${plan.startTime} – ${plan.endTime} | known users: ${plan.knownIds.size} | excluded: ${plan.excluded.length} | unlisted: ${plan.omitted} | query length: ${size(plan.query)} | page cap: ${limit} | attempts/page: ${attempts}`);
  const summary=()=>({rows:[...rows.values()],pages,received,requests,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary});
  try{
@@ -153,4 +153,20 @@ export async function checkEarlyOfficial(report,target,cutoff,c,{wait=async()=>{
 export function applyOfficialSupplement(primary,official){
  if(!['completed','partial'].includes(official.metadata.state))return primary;
  return {...primary,rows:mergeSearchRows(official.rows,primary.rows)};
+}
+
+// Full-window recovery must not exclude users: later posts can change their rank.
+export async function recoverOfficial(primary,target,cutoff,c,{run=supplementOfficial,wait=async()=>{},log=()=>{}}={}){
+ try{
+  await wait(Math.floor(cutoff/1000)*1000+1000+INDEX_DELAY_MS);
+  const {rows,exhausted,...summary}=await run({ranking:[]},target,cutoff,c,{fullWindow:true,log});
+  return {result:{...primary,rows:mergeSearchRows(primary.rows,rows),exhausted,reason:exhausted?null:summary.reason??'official-fallback-incomplete',pages:primary.pages+summary.pages},metadata:{state:exhausted?'completed':summary.pages>0?'partial':'failed',...summary}};
+ }catch(e){return {result:primary,metadata:{state:'failed',reason:e instanceof Error?e.message:'Official fallback failed'}};}
+}
+export async function warnOfficialFallback(day,{url=process.env.DISCORD_WEBHOOK_URL,fetcher=fetch}={}){
+ if(!url)return false;
+ try{
+  const response=await fetcher(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:'334Ranker '+day+': 本検索が未完了のため公式APIによる全期間の再検索を開始します。',allowed_mentions:{parse:[]}}),redirect:'error',signal:AbortSignal.timeout(10000)});
+  return response.ok;
+ }catch{return false;}
 }
