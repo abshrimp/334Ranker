@@ -7,8 +7,8 @@ class CollectorConfig:
     session_path: str = "x_session.json"
     headless: bool = True
     max_scroll: int = 100
-    scroll_wait_ms: int = 2500
-    scroll_px: int = 3000
+    scroll_wait_ms: int = 4000
+    scroll_px: int = 800
     timeout_ms: int = 60000
     initial_wait_ms: int = 5000
     endpoint_keyword: str = "SearchTimeline"
