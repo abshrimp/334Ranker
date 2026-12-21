@@ -504,7 +504,7 @@ def test_scroll_jitter_samples_each_iteration_without_changing_delta_or_deadline
         assert clock[0] <= deadline
 
 
-@pytest.mark.parametrize('jitter,expected', [(0, [3000, 3000]), (150, [3000, 2850])])
+@pytest.mark.parametrize('jitter,expected', [(0, [800, 800]), (150, [800, 650])])
 def test_scroll_distance_jitter(monkeypatch, jitter, expected):
     import x_search.cdp_collector as mod
     from x_search import config as config_module
@@ -521,7 +521,7 @@ def test_scroll_distance_jitter(monkeypatch, jitter, expected):
         exhausted = False
 
         def pump(self, seconds):
-            assert seconds == 2.5
+            assert seconds == 4.0
             self.rows[str(len(wheel))] = {}
             self.exhausted = len(wheel) == 2
 
