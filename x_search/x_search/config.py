@@ -6,7 +6,7 @@ class CollectorConfig:
     query: str
     session_path: str = "x_session.json"
     headless: bool = True
-    max_scroll: int = 100
+    max_scroll: int = 400
     scroll_wait_ms: int = 4000
     scroll_px: int = 800
     timeout_ms: int = 60000
