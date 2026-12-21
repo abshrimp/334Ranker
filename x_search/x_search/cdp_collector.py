@@ -42,7 +42,7 @@ def login_url(url):
     return u.hostname == 'x.com' and (path in ('/login', '/account/access') or path.startswith('/i/flow/'))
 
 
-def decode_body(body):
+def decode_body(body, *, include_cursor_only=False):
     try:
         raw = body['body']
         if body.get('base64Encoded'):
@@ -55,7 +55,14 @@ def decode_body(body):
     instructions = timeline_instructions(data)
     if instructions is None:
         raise ResponseError('Unrecognized search response structure')
-    return parse_search_timeline(data), pagination_status(instructions)
+    rows = parse_search_timeline(data)
+    exhausted = pagination_status(instructions)
+    cursor_only = bool(instructions) and not rows and exhausted is False and all(
+        isinstance(inst, dict) and (inst.get('type') or inst.get('__typename')) == 'TimelineReplaceEntry'
+        and (inst.get('entry') or {}).get('content', {}).get('cursorType', (inst.get('entry') or {}).get('content', {}).get('cursor_type')) in ('Top', 'Bottom')
+        for inst in instructions
+    )
+    return (rows, exhausted, cursor_only) if include_cursor_only else (rows, exhausted)
 
 
 class CDP:
@@ -175,6 +182,7 @@ class SearchEvents:
         self.rows = {}
         self.pages = 0
         self.exhausted = False
+        self.cursor_only = False
         self.searching = False
         self.main_frame = None
         self.loader = None
@@ -227,7 +235,7 @@ class SearchEvents:
         elif method == 'Network.loadingFinished' and p.get('requestId') in self.pending:
             del self.pending[p['requestId']]
             body = self.cdp.call('Network.getResponseBody', {'requestId': p['requestId']})
-            rows, exhausted = decode_body(body)
+            rows, exhausted, self.cursor_only = decode_body(body, include_cursor_only=True)
             if self.first_only:
                 return
             for row in rows:
@@ -417,6 +425,7 @@ def scroll_search(cdp, events, config, status, deadline=None):
     pointer starts at a neutral position and is moved once before scrolling.
     """
     guard = ScrollGuard(len(events.rows))
+    bottom_idle = 0
     rng = getattr(config, 'rng', None) or __import__('random').Random(getattr(config, 'seed', None))
     # Neutral start, then move into the timeline column (center-ish of viewport).
     current = (80, 120)
@@ -444,6 +453,19 @@ def scroll_search(cdp, events, config, status, deadline=None):
         events.pump(wait)
         guard.observe(len(events.rows), bool(events.pending))
         status('scroll', current=i+1, total=config.max_scroll, count=len(events.rows))
+        if not events.exhausted and getattr(events, 'cursor_only', False) and events.rows and not events.pending and guard.idle:
+            result = cdp.call('Runtime.evaluate', {'expression': '''(() => {
+                const e = document.scrollingElement;
+                return !!e && e.scrollHeight - e.clientHeight - e.scrollTop <= 2
+                    && !document.querySelector('[role="progressbar"], [data-testid="retry"]');
+            })()''', 'returnByValue': True})
+            bottom_idle = bottom_idle + 1 if result.get('result', {}).get('value') is True else 0
+            if bottom_idle >= 3:
+                events.exhausted = True
+                status('pagination-end', reason='cursor-only-at-bottom', count=len(events.rows))
+                break
+        else:
+            bottom_idle = 0
     return guard
 
 
