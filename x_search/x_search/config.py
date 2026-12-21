@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import random
 
 @dataclass
 class CollectorConfig:
@@ -19,6 +20,12 @@ class CollectorConfig:
     start_at_ms: int | None = None
     screenshot_dir: str | None = None
     early_at_ms: int | None = None
+    profile_dir: str | None = None
+    profile_lock_timeout_sec: int = 30
+    force_storage_state: bool = False
+    initial_wait_jitter_ms: int = 2000
+    scroll_wait_jitter_ms: int = 1000
+    scroll_px_jitter: int = 150
 
     def __post_init__(self):
         import math
@@ -38,3 +45,29 @@ class CollectorConfig:
             raise ValueError('retry_base_sec は retry_max_sec 以下にしてください。')
         if 'storage_state' in self.extra_context_args:
             raise ValueError('storage_state は session_path で指定してください。')
+
+        if self.profile_dir is not None and (not isinstance(self.profile_dir, str) or not self.profile_dir.strip() or '\x00' in self.profile_dir):
+            raise ValueError('profile_dir は有効なディレクトリパスを指定してください。')
+        if type(self.profile_lock_timeout_sec) is not int or not 0 <= self.profile_lock_timeout_sec <= 3600:
+            raise ValueError('profile_lock_timeout_sec は 0〜3600 の整数を指定してください。')
+        if type(self.force_storage_state) is not bool:
+            raise ValueError('force_storage_state は bool を指定してください。')
+        for v in (self.initial_wait_jitter_ms, self.scroll_wait_jitter_ms):
+            if type(v) is not int or not 0 <= v <= 60000:
+                raise ValueError('jitter は 0〜60000 ms の整数を指定してください。')
+        if type(self.scroll_px_jitter) is not int or not 0 <= self.scroll_px_jitter <= 1000:
+            raise ValueError('scroll_px_jitter は 0〜1000 px の整数を指定してください。')
+
+
+def wait_with_jitter(base_ms, jitter_ms):
+    # Spread server load and reduce synchronized temporary communication failures.
+    # This is not for detection avoidance or simulating human operation.
+    return base_ms + random.randint(0, jitter_ms) if jitter_ms else base_ms
+
+
+def scroll_with_jitter(base_px, jitter_px):
+    # Only reduce the baseline distance to retain at least as much overlap
+    # between successive views; never increase it or reverse direction.
+    # This is not for detection avoidance or simulating human operation.
+    limit = min(jitter_px, base_px - 1)
+    return base_px - random.randint(0, limit) if limit else base_px

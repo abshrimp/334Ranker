@@ -51,6 +51,19 @@ python -m scripts.collect \
 
 セッション失効時は手動で再ログインしてください。認証ファイル、プロファイル、CDP ポートを公開しないでください。
 
+### 永続プロファイル（Linux / macOS）
+
+`--profile-dir ../.x-search-profiles/live` を指定すると、試行終了後も専用の
+Patchright プロファイルを保持します。テストでは別のディレクトリを指定してください。
+有効期限内の X ログイン Cookie が存在すれば JSON の読み込み・注入を省略します
+（サーバー側の有効性は保証できません）。Cookie がない場合はセッション JSON を読み込みます。
+再ログインして JSON を更新した場合は `--force-storage-state` で各試行に再注入してください。
+Cookie と JSON 内の localStorage キーを更新します。既存の全ブラウザデータは削除しません。
+排他ロックはタイムアウトで一時エラーとなり、既存のリトライ制御に従います。
+未指定の場合は従来どおり、一時プロファイルを使用します。
+両バックエンド共通の jitter はサーバー負荷分散のための追加待機であり、検知回避や操作偽装の目的ではありません。
+X の非 API 自動化に関するルールは変わらず、凍結回避を保証するものではありません。
+
 ## CLI
 
 python -m scripts.collect または x-search コマンドを使用します。全オプションは `--help` で確認できます。
@@ -59,6 +72,11 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | --- | --- | --- |
 | `--query` | 必須 | X の検索条件 |
 | `--session` | `x_session.json` | セッション方式 |
+| `--profile-dir` | 未指定 | Patchright 専用永続プロファイル |
+| `--profile-lock-timeout` | 30 | 排他ロック待機（秒、0〜3600） |
+| `--force-storage-state` | false | セッション JSON を再注入 |
+| `--initial-wait-jitter` / `--scroll-wait-jitter` | 2000 / 1000 | 追加待機の上限（ms、0〜60000） |
+| `--scroll-px-jitter` | 150 | スクロール量を減らす最大幅（px、0〜1000。0で固定） |
 | `--chrome-profile` | 未指定 | CDP 専用プロファイル |
 | `--chrome-binary` | google-chrome | Chrome 実行ファイル |
 | `--headless` | false | セッション方式のみ |
