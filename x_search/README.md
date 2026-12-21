@@ -75,7 +75,8 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | `--profile-dir` | 未指定 | Patchright 専用永続プロファイル |
 | `--profile-lock-timeout` | 30 | 排他ロック待機（秒、0〜3600） |
 | `--force-storage-state` | false | セッション JSON を再注入 |
-| `--initial-wait-jitter` / `--scroll-wait-jitter` | 0 / 0 | 追加待機の上限（ms、0〜60000） |
+| `--initial-wait-jitter` / `--scroll-wait-jitter` | 500 / 500 | 追加待機の上限（ms、0〜60000） |
+| `--scroll-px-jitter` | 150 | スクロール量を減らす最大幅（px、0〜1000。0で固定） |
 | `--chrome-profile` | 未指定 | CDP 専用プロファイル |
 | `--chrome-binary` | google-chrome | Chrome 実行ファイル |
 | `--headless` | false | セッション方式のみ |

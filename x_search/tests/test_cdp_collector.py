@@ -136,7 +136,7 @@ def test_scroll_search_respects_terminal_response_and_early_deadline(monkeypatch
             self.rows[str(len(calls))] = {}
             self.exhausted = len(calls) == 2
     monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
-    config = CollectorConfig('334', max_scroll=30, scroll_wait_ms=2000, scroll_px=3000)
+    config = CollectorConfig('334', max_scroll=30, scroll_wait_ms=2000, scroll_px=3000, scroll_wait_jitter_ms=0, scroll_px_jitter=0)
     events = FakeEvents()
     mod.scroll_search(FakeCDP(), events, config, lambda *a, **kw: None, deadline=budget)
     assert len(calls) == expected
@@ -451,9 +451,49 @@ def test_scroll_jitter_samples_each_iteration_without_changing_delta_or_deadline
 
     monkeypatch.setattr(config_module.random, 'randint', randint)
     monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
-    config = CollectorConfig('334', max_scroll=2, scroll_wait_ms=2000, scroll_wait_jitter_ms=400)
+    config = CollectorConfig('334', max_scroll=2, scroll_wait_ms=2000, scroll_wait_jitter_ms=400, scroll_px_jitter=0)
     mod.scroll_search(SimpleNamespace(call=call), Events(), config, lambda *a, **kw: None, deadline=deadline)
     assert waits == expected
     assert wheel == [config.scroll_px] * len(expected)
     if deadline is not None:
         assert clock[0] <= deadline
+
+
+@pytest.mark.parametrize('jitter,expected', [(0, [3000, 3000]), (150, [3000, 2850])])
+def test_scroll_distance_jitter(monkeypatch, jitter, expected):
+    import x_search.cdp_collector as mod
+    from x_search import config as config_module
+    wheel = []
+    samples = iter([0, 150])
+
+    def randint(low, high):
+        assert jitter and (low, high) == (0, jitter)
+        return next(samples)
+
+    class Events:
+        rows = {}
+        pending = {}
+        exhausted = False
+
+        def pump(self, seconds):
+            assert seconds == 2.5
+            self.rows[str(len(wheel))] = {}
+            self.exhausted = len(wheel) == 2
+
+    def call(method, params):
+        assert method == 'Input.dispatchMouseEvent'
+        wheel.append(params['deltaY'])
+
+    monkeypatch.setattr(config_module.random, 'randint', randint)
+    config = CollectorConfig('334', max_scroll=2, scroll_wait_jitter_ms=0, scroll_px_jitter=jitter)
+    mod.scroll_search(SimpleNamespace(call=call), Events(), config, lambda *a, **kw: None)
+    assert wheel == expected
+
+
+def test_default_jitter_and_small_scroll_remain_positive(monkeypatch):
+    from x_search import config as mod
+    c = CollectorConfig('334')
+    assert (c.initial_wait_jitter_ms, c.scroll_wait_jitter_ms, c.scroll_px_jitter) == (500, 500, 150)
+    monkeypatch.setattr(mod.random, 'randint', lambda low, high: high)
+    assert mod.scroll_with_jitter(2, 150) == 1
+    assert mod.scroll_with_jitter(1, 150) == 1

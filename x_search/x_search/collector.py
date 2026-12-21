@@ -11,7 +11,7 @@ from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
 from .clock import now_ms
-from .config import CollectorConfig, wait_with_jitter
+from .config import CollectorConfig, wait_with_jitter, scroll_with_jitter
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
 from .storage import load_session, has_valid_session_cookie
@@ -309,7 +309,7 @@ async def _attempt_in_profile(p, config, state, profile_dir, on_progress=None, o
         for i in range(config.max_scroll):
             if (exhausted and not pending) or guard.reason():
                 break
-            await page.mouse.wheel(0, config.scroll_px)
+            await page.mouse.wheel(0, scroll_with_jitter(config.scroll_px, config.scroll_px_jitter))
             await page.wait_for_timeout(wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms))
             await capture(f'03-scroll-{i + 1:03d}')
             check_failures()

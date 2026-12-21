@@ -48,8 +48,8 @@ export async function searchX(query,c,{onPage,onEarly,onStatus=message=>console.
  const retryMax=c.retryMaxDelayMs/1000;
  const retryBase=Math.min(retryMax,Math.max(0.001,c.retryBaseMs/1000));
  const shared=['--query',query,'--max-scroll',String(c.maxScroll),'--scroll-wait',String(c.scrollWaitMs),'--timeout',String(c.timeoutMs),'--response-timeout',String(c.timeoutMs),'--max-retries',String(c.readAttempts-1),'--retry-base',String(retryBase),'--retry-max',String(retryMax)];
- if(c.initialWaitJitterMs)shared.push('--initial-wait-jitter',String(c.initialWaitJitterMs));
- if(c.scrollWaitJitterMs)shared.push('--scroll-wait-jitter',String(c.scrollWaitJitterMs));
+ // Send explicit zero too: collector defaults are now nonzero.
+ shared.push('--initial-wait-jitter',String(c.initialWaitJitterMs??500),'--scroll-wait-jitter',String(c.scrollWaitJitterMs??500),'--scroll-px-jitter',String(c.scrollPxJitter??150));
  if(startAtMs!==null){if(!Number.isSafeInteger(startAtMs)||startAtMs<0)throw Error('Invalid search start time');shared.push('--start-at-ms',String(startAtMs));}
  if(earlyAtMs!==null){if(!Number.isSafeInteger(earlyAtMs)||earlyAtMs<0||startAtMs===null||earlyAtMs>=startAtMs)throw Error('Invalid early search start time');shared.push('--early-at-ms',String(earlyAtMs));}
  if(backend==='ssh'&&startAtMs!==null)shared.push('--clock-max-error-ms',String(c.clockMaxErrorMs??500));

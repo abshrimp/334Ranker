@@ -115,36 +115,31 @@ test('default scroll cap is 100 and explicit cap is preserved',()=>{
  assert.equal(settings({X_SEARCH_MAX_SCROLL:'30'}).maxScroll,30);
 });
 
-test('wait jitter settings default to fixed delays and validate bounds',()=>{
+test('jitter settings default to nonzero and validate bounds',()=>{
  const defaults=settings({});
- assert.equal(defaults.initialWaitJitterMs,0);assert.equal(defaults.scrollWaitJitterMs,0);
- for(const key of ['X_SEARCH_INITIAL_WAIT_JITTER_MS','X_SEARCH_SCROLL_WAIT_JITTER_MS']){
-  for(const value of ['-1','60001','0.5','NaN','Infinity'])assert.throws(()=>settings({[key]:value}),new RegExp(key));
+ assert.equal(defaults.initialWaitJitterMs,500);assert.equal(defaults.scrollWaitJitterMs,500);assert.equal(defaults.scrollPxJitter,150);
+ for(const [key,max] of [['X_SEARCH_INITIAL_WAIT_JITTER_MS',60000],['X_SEARCH_SCROLL_WAIT_JITTER_MS',60000],['X_SEARCH_SCROLL_PX_JITTER',1000]]){
+  for(const value of ['-1',String(max+1),'0.5','NaN','Infinity'])assert.throws(()=>settings({[key]:value}),new RegExp(key));
  }
- const c=settings({X_SEARCH_INITIAL_WAIT_JITTER_MS:'60000',X_SEARCH_SCROLL_WAIT_JITTER_MS:'500'});
- assert.equal(c.initialWaitJitterMs,60000);assert.equal(c.scrollWaitJitterMs,500);
+ const c=settings({X_SEARCH_INITIAL_WAIT_JITTER_MS:'60000',X_SEARCH_SCROLL_WAIT_JITTER_MS:'500',X_SEARCH_SCROLL_PX_JITTER:'1000'});
+ assert.equal(c.initialWaitJitterMs,60000);assert.equal(c.scrollWaitJitterMs,500);assert.equal(c.scrollPxJitter,1000);
 });
 
-test('nonzero wait jitter is forwarded to local and SSH, zero sends no new flags',async()=>{
+test('jitter defaults and explicit zero are forwarded to local and SSH',async()=>{
  const final={type:'final',tweets:[],pages:1,exhausted:true};
  const mock=mockProcess([final],0);
- const c=settings({X_SEARCH_INITIAL_WAIT_JITTER_MS:'500',X_SEARCH_SCROLL_WAIT_JITTER_MS:'200'});
+ const c=settings({X_SEARCH_INITIAL_WAIT_JITTER_MS:'600',X_SEARCH_SCROLL_WAIT_JITTER_MS:'200',X_SEARCH_SCROLL_PX_JITTER:'100'});
+ const zero=settings({X_SEARCH_INITIAL_WAIT_JITTER_MS:'0',X_SEARCH_SCROLL_WAIT_JITTER_MS:'0',X_SEARCH_SCROLL_PX_JITTER:'0'});
  const sshEnv={X_SEARCH_BACKEND:'ssh',X_SEARCH_SSH_HOST:'vm.example.com',X_SEARCH_SSH_USER:'ranker',X_SEARCH_SSH_KEY_PATH:'/tmp/id',X_SEARCH_SSH_KNOWN_HOSTS_PATH:'/tmp/hosts'};
  for(const env of [{},sshEnv]){
-  for(const config of [c,settings({})]){
+  for(const config of [c,settings({}),zero]){
+   const expected=[['--initial-wait-jitter',config.initialWaitJitterMs],['--scroll-wait-jitter',config.scrollWaitJitterMs],['--scroll-px-jitter',config.scrollPxJitter]];
    const result=await searchX('query',config,{env,spawnProcess:(cmd,args,opts)=>{
-    const enabled=config===c;
     if(env.X_SEARCH_BACKEND==='ssh'){
-     assert.equal(args.at(-1).includes("'--initial-wait-jitter' '500'"),enabled);
-     assert.equal(args.at(-1).includes("'--scroll-wait-jitter' '200'"),enabled);
+     for(const [flag,value] of expected)assert.ok(args.at(-1).includes("'"+flag+"' '"+value+"'"));
      return mock('python3',['--ranker','--headless','query']);
     }
-    assert.equal(args.includes('--initial-wait-jitter'),enabled);
-    assert.equal(args.includes('--scroll-wait-jitter'),enabled);
-    if(enabled){
-     assert.equal(args[args.indexOf('--initial-wait-jitter')+1],'500');
-     assert.equal(args[args.indexOf('--scroll-wait-jitter')+1],'200');
-    }
+    for(const [flag,value] of expected)assert.equal(args[args.indexOf(flag)+1],String(value));
     return mock(cmd,args,opts);
    }});
    assert.equal(result.exhausted,true);

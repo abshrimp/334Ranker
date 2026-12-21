@@ -20,6 +20,7 @@ STATE = {'cookies': [COOKIE], 'origins': []}
     ('profile_lock_timeout_sec', float('nan')), ('force_storage_state', 'true'),
     ('initial_wait_jitter_ms', -1), ('scroll_wait_jitter_ms', 60001),
     ('scroll_wait_jitter_ms', 0.5), ('initial_wait_jitter_ms', True),
+    ('scroll_px_jitter', -1), ('scroll_px_jitter', 1001), ('scroll_px_jitter', 0.5), ('scroll_px_jitter', True),
 ])
 def test_config_validation(field, value):
     with pytest.raises(ValueError):

@@ -51,8 +51,9 @@ restrict,command="/home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/
 | --- | --- | --- |
 | Variable | `X_SEARCH_BACKEND` | ssh |
 | Variable | `X_SEARCH_SSH_PORT` | 22（任意） |
-| Variable | `X_SEARCH_INITIAL_WAIT_JITTER_MS` | 0（本検索の初期待機への追加 ms 上限、0〜60000） |
-| Variable | `X_SEARCH_SCROLL_WAIT_JITTER_MS` | 0（各スクロールへの追加待機 ms 上限、0〜60000） |
+| Variable | `X_SEARCH_INITIAL_WAIT_JITTER_MS` | 500（本検索の初期待機への追加 ms 上限、0〜60000） |
+| Variable | `X_SEARCH_SCROLL_WAIT_JITTER_MS` | 500（各スクロールへの追加待機 ms 上限、0〜60000） |
+| Variable | `X_SEARCH_SCROLL_PX_JITTER` | 150（スクロール量の減少幅上限 px、0〜1000） |
 | Secret | `X_SEARCH_SSH_HOST` | VM の DNS 名 / IP |
 | Secret | `X_SEARCH_SSH_USER` | VM のユーザー |
 | Secret | `X_SEARCH_SSH_PRIVATE_KEY` | 専用秘密鍵 |
@@ -92,5 +93,5 @@ Actions と VM のコードは互換性のあるバージョンに更新して�
 
 
 待機 jitter は負荷分散を目的とする追加待機で、0 の場合は従来動作です。
-速報の締切を超えるスクロールは行いません。0 以外の値を指定する前に、
-VM 側の `ssh_collect.py` と collector を更新してください（未設定時は新引数を送信しません）。
+スクロール量は減少方向にのみ変動し、0 で固定となります。速報の締切を超えるスクロールは行いません。
+新しい Actions は設定が 0 でも引数を送信するため、次回の実行前に VM 側の `ssh_collect.py` と collector を更新してください。

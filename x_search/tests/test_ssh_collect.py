@@ -39,9 +39,10 @@ def test_vm_clock_requires_synchronized_status():
 
 def test_wait_jitter_options_are_optional_and_forwarded():
     assert not any('jitter' in value for value in collector_args(request(), 100))
-    args = collector_args(request('--initial-wait-jitter', '400', '--scroll-wait-jitter', '60000'), 100)
+    args = collector_args(request('--initial-wait-jitter', '400', '--scroll-wait-jitter', '60000', '--scroll-px-jitter', '0'), 100)
     assert '--initial-wait-jitter=400' in args
     assert '--scroll-wait-jitter=60000' in args
+    assert '--scroll-px-jitter=0' in args
 
 
 @pytest.mark.parametrize('flag', ['--initial-wait-jitter', '--scroll-wait-jitter'])
@@ -49,6 +50,12 @@ def test_wait_jitter_options_are_optional_and_forwarded():
 def test_rejects_invalid_wait_jitter(flag, value):
     with pytest.raises(ValueError):
         collector_args(request(flag, value), 100)
+
+
+@pytest.mark.parametrize('value', ['-1', '1001', '0.5', 'nan'])
+def test_rejects_invalid_scroll_px_jitter(value):
+    with pytest.raises(ValueError):
+        collector_args(request('--scroll-px-jitter', value), 100)
 
 
 def test_cdp_cli_accepts_jitter():
@@ -63,11 +70,11 @@ import sys
 from scripts import collect
 from x_search import cdp_collector
 def fake(config, *args, **kwargs):
-    assert (config.initial_wait_jitter_ms, config.scroll_wait_jitter_ms) == (500, 200)
+    assert (config.initial_wait_jitter_ms, config.scroll_wait_jitter_ms, config.scroll_px_jitter) == (500, 200, 100)
     return []
 cdp_collector.collect_cdp = fake
 sys.argv = ['collect', '--query', '334', '--chrome-profile', '/dedicated/profile',
-            '--initial-wait-jitter', '500', '--scroll-wait-jitter', '200']
+            '--initial-wait-jitter', '500', '--scroll-wait-jitter', '200', '--scroll-px-jitter', '100']
 sys.exit(collect.main())
 """
     result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
