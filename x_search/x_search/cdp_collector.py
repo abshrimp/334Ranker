@@ -192,7 +192,12 @@ class SearchEvents:
             response = p.get('response', {})
             url = urlsplit(response.get('url', ''))
             is_document = p.get('type') == 'Document' and (self.main_frame is None or p.get('frameId') == self.main_frame)
-            is_search = self.searching and url.hostname == 'x.com' and self.config.endpoint_keyword in url.path
+            is_search = (
+                self.searching
+                and url.hostname in ('x.com', 'api.x.com')
+                and url.path.rsplit('/', 1)[-1] in (self.config.endpoint_keyword, 'SearchByRawQuery')
+                and p.get('type') != 'Preflight'
+            )
             if not (is_document or is_search):
                 return
             if is_document and url.hostname != 'x.com':
@@ -598,7 +603,9 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
     try:
         # Startup retries end before the first X navigation. Never retry account or search failures.
-        return run_search(cdp, config, on_progress, status, on_early)
+        rows = run_search(cdp, config, on_progress, status, on_early)
+        time.sleep(3)
+        return rows
     except SessionError as exc:
         save_session_diagnostic(cdp, profile, status, exc.detail)
         raise

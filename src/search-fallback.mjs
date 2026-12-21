@@ -9,7 +9,7 @@ export async function androidFallback(day,query,c,{onPage,env=process.env}={}){
 }
 // A complete browser result (even zero posts) never triggers a second search.
 // Keep prior rows for ranking, but require a complete final search before publication.
-export async function searchWithFallback({browser,android,onPage=async()=>{},onFallback=async()=>{}}){
+export async function searchWithFallback({browser,android,onPage=async()=>{},onFallback=async()=>{},env=process.env}){
  let last=empty(),browserResult,terminalStatus;
  try{
   browserResult=await browser({onPage:async p=>{last=p;await onPage(p);},onStatus:s=>{if(blocked(s))terminalStatus={kind:s.kind??s.code,...(s.httpStatus?{httpStatus:s.httpStatus}:{}),...(s.detail?{detail:s.detail}:{})};}});
@@ -19,6 +19,10 @@ export async function searchWithFallback({browser,android,onPage=async()=>{},onF
  if(browserResult.exhausted)return browserResult;
  if(blocked(browserResult.diagnostic)||terminalStatus){
   await onFallback({state:'skipped',reason:'access-or-clock-restriction',browser:browserResult});
+  return browserResult;
+ }
+ if(String(env.X_SEARCH_ANDROID_FALLBACK??'true').trim().toLowerCase()==='false'){
+  await onFallback({state:'skipped',reason:'android-disabled',browser:browserResult});
   return browserResult;
  }
  await onFallback({state:'started',browser:browserResult});
