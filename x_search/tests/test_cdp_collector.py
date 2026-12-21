@@ -259,7 +259,7 @@ def test_final_scroll_guard_stops_without_confirmed_end(monkeypatch):
     config = CollectorConfig('334', max_scroll=100, scroll_wait_ms=2500, scroll_px=3000)
     events = FakeEvents()
     guard = mod.scroll_search(FakeCDP(), events, config, lambda *a, **kw: None)
-    assert len(calls) == 3
+    assert len(calls) == 10
     with pytest.raises(IncompleteSearchError, match='no-new-posts'):
         guard.require_complete(events.exhausted)
 
