@@ -4,7 +4,6 @@ Use only a dedicated profile that the operator has already signed into normally.
 Stop on login, access restrictions, challenges, or unrecognized responses.
 """
 import base64
-from collections import deque
 import json
 import os
 from pathlib import Path
@@ -14,8 +13,8 @@ import shutil
 import time
 import tempfile
 from urllib.parse import quote, urlsplit
-from urllib.request import build_opener, ProxyHandler
 
+from .cdp_transport import CDP, ChromeStartupError, page_target
 from .clock import now_ms
 from .config import wait_with_jitter, scroll_with_jitter
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
@@ -54,53 +53,6 @@ def decode_body(body):
         raise ResponseError('Unrecognized search response structure')
     return parse_search_timeline(data), pagination_status(instructions)
 
-class CDP:
-    def __init__(self, ws, timeout, timeout_error):
-        self.ws = ws
-        self.timeout = timeout
-        self.timeout_error = timeout_error
-        self.counter = 0
-        self.events = deque()
-
-    def receive(self, timeout):
-        self.ws.settimeout(max(0.01, timeout))
-        try:
-            return json.loads(self.ws.recv())
-        except self.timeout_error:
-            return None
-        except Exception as exc:
-            raise CollectionError('Chrome CDP connection interrupted') from exc
-
-    def call(self, method, params=None):
-        self.counter += 1
-        ident = self.counter
-        try:
-            self.ws.send(json.dumps({'id': ident, 'method': method, 'params': params or {}}))
-        except Exception as exc:
-            raise CollectionError('Chrome CDP connection interrupted') from exc
-        end = time.monotonic() + self.timeout
-        while time.monotonic() < end:
-            item = self.receive(end - time.monotonic())
-            if item is None:
-                break
-            if item.get('id') == ident:
-                if 'error' in item:
-                    raise ResponseError('Chrome CDP command failed: ' + method)
-                return item.get('result', {})
-            if 'method' in item:
-                self.events.append(item)
-        raise TransientError('Chrome CDP command timed out: ' + method)
-
-    def next_event(self, timeout):
-        if self.events:
-            return self.events.popleft()
-        return self.receive(timeout)
-
-class ChromeStartupError(TransientError):
-    def __init__(self, detail):
-        self.detail = detail
-        super().__init__('Chrome startup failed: '+detail)
-
 class ChromeConfigurationError(CollectionError):
     def __init__(self, detail):
         self.detail = detail
@@ -128,32 +80,6 @@ def check_profile_lock(profile):
         raise ProfileBusy('Cannot verify Chrome profile lock') from exc
     raise ProfileBusy('Chrome profile is in use; close the browser first')
 
-
-def page_target(profile, process, timeout):
-    """Read Chrome's random loopback port, never connect to a remote debugger."""
-    marker = profile / 'DevToolsActivePort'
-    opener = build_opener(ProxyHandler({}))
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if process.poll() is not None:
-            raise ChromeStartupError('chrome-exited')
-        try:
-            port = int(marker.read_text().splitlines()[0])
-            if not 1 <= port <= 65535:
-                raise ValueError()
-            with opener.open(f'http://127.0.0.1:{port}/json/list', timeout=1) as response:
-                targets = json.load(response)
-            for target in targets:
-                ws = target.get('webSocketDebuggerUrl', '')
-                u = urlsplit(ws)
-                if (target.get('type') == 'page' and u.scheme == 'ws'
-                    and u.hostname == '127.0.0.1' and u.port == port
-                    and u.path.startswith('/devtools/page/') and not u.username and not u.password):
-                    return ws
-        except (OSError, ValueError, IndexError, TypeError):
-            pass
-        time.sleep(0.1)
-    raise ChromeStartupError('startup-timeout')
 
 class SearchEvents:
     def __init__(self, cdp, config, progress, status):

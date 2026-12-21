@@ -27,8 +27,10 @@ The developer of the mock site should provide:
   resources. This harness will reject other origins or document navigation.
 
 The runner lives alongside the production CDP collector as
-`x_search/x_search/cdp_collector_ebii.py`, but does not import it or share
-its session/profile configuration. Its `run_search` and `scroll_search`
+`x_search/x_search/cdp_collector_ebii.py`, and shares only the site-independent
+CDP command transport and loopback debugger discovery in `cdp_transport.py`.
+It does not import the production collector or share its session/profile
+configuration. Its `run_search` and `scroll_search`
 functions test the fixture's input-event handling rather than real X search.
 The runner checks the fixture marker and API before emitting test input,
 reads element geometry from the page, and stops on failed assertions.
