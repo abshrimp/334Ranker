@@ -157,3 +157,29 @@ test('Discord warning failure is nonfatal',async()=>{
  assert.equal(await warnOfficialFallback('2026-12-09',{url:'https://example.com',fetcher:async()=>{throw Error('network');}}),false);
  assert.equal(await warnOfficialFallback('2026-12-09',{url:'https://example.com',fetcher:async(_url,options)=>{assert.equal(options.method,'POST');return {ok:true};}}),true);
 });
+
+test('skipped early snapshot can supplement using final ranking exclusions for one second',async()=>{
+ const finalReport={ranking:[
+  {rank:1,userId:'1234567890123456789',username:'short',elapsedMs:0},
+  {rank:2,userId:'9876543210123456789',username:'other',elapsedMs:100}
+ ]};
+ let requested=0;
+ const result=await checkEarlyOfficial(finalReport,target,cutoff,{keyword:'334',readAttempts:1},{
+  wait:async()=>{},
+  run:(snapshot,at,end,c,options)=>supplementOfficial(snapshot,at,end,c,{
+   ...options,token:'dummy',fetcher:async url=>{
+    requested++;
+    assert.equal(url.searchParams.get('start_time'),'2026-12-08T18:34:00Z');
+    assert.equal(url.searchParams.get('end_time'),'2026-12-08T18:34:01Z');
+    const query=url.searchParams.get('query');
+    assert.ok(query.includes('-from:short'));
+    assert.ok(query.includes('-from:other'));
+    return {ok:true,json:async()=>({data:[{id:id(234),author_id:'654',text:'334'}],meta:{result_count:1}})};
+   }
+  })
+ });
+ assert.equal(requested,1);
+ assert.equal(result.metadata.state,'completed');
+ assert.equal(result.rows.length,1);
+ assert.equal(result.rows[0].userId,'654');
+});
