@@ -5,7 +5,7 @@ import {notifyObservation} from '../src/observation.mjs';
 import {searchX} from '../src/x-search.mjs';
 import {searchWithFallback,androidFallback} from '../src/search-fallback.mjs';
 import {searchBackend} from '../src/x-search-ssh.mjs';
-import {earlySearchAt,mergeSearchRows} from '../src/early-search.mjs';
+import {earlySearchAt,browserPreparationAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
 import {checkEarlyOfficial,applyOfficialSupplement} from '../src/official-search.mjs';
@@ -60,11 +60,14 @@ try {
     observation=notifyObservation(c,{day,mode,runId},target,{now:()=>now(),wait:correctedWait}).catch(()=>({state:'review_required'}));
   }
   const earlyAt=backend==='ssh'?earlySearchAt(c,{target,scheduled,replay},-Infinity):null;
-  const prepareAt=(earlyAt??scheduled)-c.prepareBeforeSeconds*1000;
-  if(!replay&&runnerClockKnown&&now()<prepareAt){
+  const prepareAt=browserPreparationAt(c,{target,scheduled,replay},backend);
+  // Finish the second clock check ahead of the short SSH preparation window.
+  const calibrationAt=backend==='ssh'&&!replay?prepareAt-30000:prepareAt;
+  if(!replay){
+    metadata.preparationScheduledAt=new Date(prepareAt).toISOString();
     console.log('[wait] Browser preparation: '+localTime(prepareAt));
-    await correctedWait(prepareAt);
   }
+  if(!replay&&runnerClockKnown&&now()<calibrationAt)await correctedWait(calibrationAt);
   if(!replay){
     const updated=await verifyClock(c);
     metadata.clock.preparation=updated;
@@ -74,6 +77,12 @@ try {
     }
     if(backend!=='ssh'&&calibration.source!=='ntp')throw Error('Local scheduled search requires a precise NTP clock');
     await saveReport(c,report);
+  }
+  if(!replay&&backend==='ssh'){
+    // If the runner cannot calibrate its clock, use its system time for launch
+    // only; the VM still verifies/corrects the precise search schedule.
+    if(!Number.isFinite(calibration.offsetMs))console.warn('[clock] SSH preparation scheduled using unverified runner system time');
+    if(now()<prepareAt)await correctedWait(prepareAt);
   }
   let searchStarted=null;
   const preparationStarted=now();
@@ -87,7 +96,7 @@ try {
   console.log('[search] Backend: '+backend+' | Browser mode: '+(backend==='ssh'?'VM-managed':headedTest?'headed':'headless')+' | Local screenshots: '+(screenshotDir?'enabled':'disabled'));
   let earlyRows=[],officialTask=null;
   metadata.official={state:'skipped',reason:c.officialSearch?'no-early-snapshot':'disabled'};
-  metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
+  metadata.early=earlyAt===null?{state:'skipped',reason:replay?'replay':backend!=='ssh'?'requires-ssh-cdp':!c.earlySearchWaitMs?'disabled':c.earlySearchWaitMs>=scheduled-target-1000?'not-before-final':'late-start'}:{state:'scheduled',scheduledAt:new Date(earlyAt).toISOString()};
   console.log('[early] State: '+metadata.early.state+(metadata.early.reason?' | '+metadata.early.reason:''));
   console.log('[official] State: '+metadata.official.state+' | '+metadata.official.reason);
   const withEarly=result=>earlyRows.length?{...result,rows:mergeSearchRows(earlyRows,result.rows)}:result;
