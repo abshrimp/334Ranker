@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildExclusionQuery,exclusionIdentifier,officialPlan,supplementOfficial,checkEarlyOfficial,applyOfficialSupplement} from '../src/official-search.mjs';
+import {buildExclusionQuery,exclusionIdentifier,officialPlan,supplementOfficial,checkEarlyOfficial,applyOfficialSupplement,recoverOfficial,warnOfficialFallback} from '../src/official-search.mjs';
 import {settings} from '../src/settings.mjs';
 import {EPOCH} from '../src/collector.mjs';
 
@@ -134,4 +134,26 @@ test('official access, quota and invalid-request responses are not retried',asyn
   const result=await supplementOfficial(report,target,cutoff,{keyword:'334',readAttempts:3},{token:'dummy',wait:async()=>assert.fail('must not retry'),fetcher:async()=>{calls++;return {ok:false,status};}});
   assert.equal(calls,1);assert.equal(result.exhausted,false);assert.equal(result.requests,1);assert.equal(result.pages,0);
  }
+});
+
+test('full-window recovery uses entire minute and does not exclude known users',async()=>{
+ const primary={rows:[{id:id(100),userId:'123'}],pages:1,exhausted:false};
+ const recovery=await recoverOfficial(primary,target,cutoff,{keyword:'334'},{run:async(report,at,end,c,options)=>{
+  assert.equal(options.fullWindow,true);assert.deepEqual(report.ranking,[]);
+  return supplementOfficial(report,at,end,c,{...options,token:'dummy',fetcher:async url=>{
+   assert.equal(url.searchParams.get('start_time'),'2026-12-08T18:34:00Z');
+   assert.equal(url.searchParams.get('end_time'),'2026-12-08T18:35:00Z');
+   return {ok:true,json:async()=>({data:[{id:id(59000),author_id:'123',text:'334'}],meta:{result_count:1}})};
+  }});
+ }});
+ assert.equal(recovery.result.exhausted,true);assert.equal(recovery.result.rows.length,2);
+});
+test('partial official recovery cannot finalize ranking',async()=>{
+ const primary={rows:[],pages:1,exhausted:false};
+ const recovery=await recoverOfficial(primary,target,cutoff,{},{run:async()=>({rows:[],pages:1,exhausted:false,reason:'page cap'})});
+ assert.equal(recovery.result.exhausted,false);assert.equal(recovery.metadata.state,'partial');
+});
+test('Discord warning failure is nonfatal',async()=>{
+ assert.equal(await warnOfficialFallback('2026-12-09',{url:'https://example.com',fetcher:async()=>{throw Error('network');}}),false);
+ assert.equal(await warnOfficialFallback('2026-12-09',{url:'https://example.com',fetcher:async(_url,options)=>{assert.equal(options.method,'POST');return {ok:true};}}),true);
 });
