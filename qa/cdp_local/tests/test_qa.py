@@ -167,3 +167,79 @@ def test_signed_in_requires_qa_origin():
     cdp.evaluate.return_value = 'https://example.invalid/'
     assert not qa.signed_in(cdp)
     cdp.evaluate.assert_called_once_with('location.href')
+
+
+def mock_search_contract():
+    def entry(post_id):
+        return {'content': {'itemContent': {'tweet_results': {'result': {
+            '__typename': 'Tweet', 'legacy': {'id_str': post_id, 'full_text': 'synthetic QA'}
+        }}}}}
+    def page(ids, cursor):
+        body = {'data': {'search_by_raw_query': {'search_timeline': {'timeline': {
+            'instructions': [{'type': 'TimelineAddEntries', 'entries': [
+                *[entry(i) for i in ids], {'content': {'cursorType': 'Bottom', 'value': cursor}}
+            ]}]
+        }}}}}
+        return {'status': 200, 'body': json.dumps(body)}
+    return {
+        'pages': [page(['1001'], 'mock-cursor'), page(['1001', '1002'], '')],
+        'errors': {
+            'unauthorized': {'status': 401},
+            'forbidden': {'status': 403},
+            'rateLimited': {'status': 429},
+            'temporary': {'status': 503},
+            'challenge': {'status': 403, 'headers': {'cf-mitigated': 'challenge'}},
+            'malformed': {'status': 200, 'body': '{invalid'},
+        },
+    }
+
+
+def test_mock_search_contract_matches_production(tmp_path):
+    from x_search.cdp_collector import decode_body
+    contract = mock_search_contract()
+    for page in contract['pages']:
+        assert qa.read_mock_response(page) == decode_body(page)
+    recorder = qa.Recorder(tmp_path)
+    try:
+        results = qa.verify_search_contract(contract, recorder)
+        assert all(results.values())
+        assert results['deduplicated-pagination']
+        assert results['error-rateLimited']
+    finally:
+        recorder.close()
+
+
+@pytest.mark.parametrize('changed', ['page-count', 'terminal', 'status', 'malformed'])
+def test_mock_search_contract_rejects_mismatch(tmp_path, changed):
+    contract = mock_search_contract()
+    if changed == 'page-count':
+        contract['pages'].pop()
+    elif changed == 'terminal':
+        contract['pages'][1]['body'] = contract['pages'][1]['body'].replace('"value": ""', '"value": "next"')
+    elif changed == 'status':
+        contract['errors']['rateLimited']['status'] = 503
+    else:
+        contract['errors']['malformed'] = contract['pages'][0]
+    recorder = qa.Recorder(tmp_path)
+    try:
+        with pytest.raises(qa.QAError, match='fixture assertion failed'):
+            qa.verify_search_contract(contract, recorder)
+    finally:
+        recorder.close()
+
+
+def test_mock_search_contract_case_emits_no_input(tmp_path):
+    cdp = Mock()
+    cdp.call.return_value = {}
+    cdp.evaluate.side_effect = [True, qa.TARGET, True, mock_search_contract(), qa.TARGET]
+    recorder = qa.Recorder(tmp_path)
+    try:
+        results = {}
+        qa.run_search_contract(cdp, recorder, results)
+        assert all(results.values())
+        assert [c.args[0] for c in cdp.call.call_args_list] == [
+            'Page.enable', 'Runtime.enable', 'Fetch.enable', 'Page.navigate'
+        ]
+        cdp.dispatch.assert_not_called()
+    finally:
+        recorder.close()

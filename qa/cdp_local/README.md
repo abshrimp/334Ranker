@@ -41,6 +41,32 @@ overshoot/re-entry. Before the wheel case it moves from the last pointer
 position into the scroll panel and verifies wheel handling there.
 These are bounded UI QA cases, not an account-suspension avoidance mechanism.
 
+## Search response contract case
+
+The optional `--case search` checks the same search response format,
+pagination semantics and error classification as the production collector,
+independently of the input-event case. It uses the existing pure parser and
+error types; it does not launch a production search or dispatch mouse events.
+
+For this case, the fixture must expose a synchronous
+`window.qaSearchContract()` returning the following synthetic response
+envelopes (from the mock implementation, without real accounts or data):
+
+- `pages`: exactly two successful envelopes. Each envelope contains `status`
+  (integer), optional `headers` (object), and `body` (the raw JSON string).
+  The optional `base64Encoded` flag follows the CDP response format.
+  Page 1 contains only synthetic post ID `1001` and a nonempty bottom cursor.
+  Page 2 contains IDs `1001` and `1002` and a terminal bottom cursor or
+  bottom termination instruction. Use the existing search timeline JSON shape.
+- `errors`: six envelopes keyed by `unauthorized` (401), `forbidden` (403),
+  `rateLimited` (429), `temporary` (503), `challenge` (403 with
+  `cf-mitigated: challenge`), and `malformed` (200 with malformed JSON).
+
+The case checks parsed IDs, duplicate removal, cursor termination and error
+classes; reports contain assertion names and outcomes rather than response
+bodies. The fixture marker and synthetic signed-in check remain required.
+The input and search cases run separately.
+
 ## Setup and run
 
 Requirements: Linux with unprivileged user/network namespaces and iproute2
@@ -49,7 +75,8 @@ websocket-client. Install dependencies on the host:
 
 ```bash
 python -m pip install websocket-client pytest
-python x_search/x_search/cdp_collector_ebii.py
+python x_search/x_search/cdp_collector_ebii.py --case input
+python x_search/x_search/cdp_collector_ebii.py --case search
 python -m pytest qa/cdp_local/tests
 ```
 

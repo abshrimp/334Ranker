@@ -4,6 +4,7 @@ No production X URLs, credentials, collectors, or configurable remote targets.
 The browser is launched only after Linux network isolation is verified.
 """
 import argparse
+import base64
 import json
 import ipaddress
 import select
@@ -20,6 +21,13 @@ import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler
+
+# The parser and error types already form the site-independent data contract.
+# Keep direct-script execution available inside the isolated child.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from x_search.errors import AccessError, ChallengeError, ResponseError, SessionError, TransientError
+from x_search.parser import timeline_instructions, parse_search_timeline, pagination_status
 
 ROOT = Path(__file__).resolve().parents[2] / 'qa' / 'cdp_local'
 TARGET_HOST = 'x.ebii.net'
@@ -364,10 +372,110 @@ def run_search(cdp, config, recorder, results=None):
     return results
 
 
-def isolated_run(config, output, parent_ns, gateway_path=None):
+def check_status(status, headers=None):
+    if any(k.lower() == 'cf-mitigated' and str(v).lower() == 'challenge'
+           for k, v in (headers or {}).items()):
+        raise ChallengeError(f'HTTP {status}: security challenge; stopped')
+    if status == 401:
+        raise SessionError('HTTP 401: login required')
+    if status in (403, 429):
+        raise AccessError(f'HTTP {status}: access restricted; stopped')
+    if status in (500, 502, 503, 504):
+        raise TransientError(f'HTTP {status}: temporary response failure')
+    if status >= 400:
+        raise ResponseError(f'HTTP {status}: unexpected response; stopped')
+
+def decode_body(body):
+    try:
+        raw = body['body']
+        if body.get('base64Encoded'):
+            raw = base64.b64decode(raw, validate=True).decode('utf-8')
+        data = json.loads(raw)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResponseError('Invalid search JSON') from exc
+    if isinstance(data, dict) and data.get('errors'):
+        raise ResponseError('Search API reported an error; check account and access status')
+    instructions = timeline_instructions(data)
+    if instructions is None:
+        raise ResponseError('Unrecognized search response structure')
+    return parse_search_timeline(data), pagination_status(instructions)
+
+def read_mock_response(response):
+    """Apply the production response contract to a synthetic fixture response."""
+    if not isinstance(response, dict) or type(response.get('status')) is not int:
+        raise QAError('invalid mock response envelope')
+    headers = response.get('headers', {})
+    if not isinstance(headers, dict):
+        raise QAError('invalid mock response headers')
+    check_status(response['status'], headers)
+    return decode_body(response)
+
+
+def verify_search_contract(contract, recorder, results=None):
+    """Verify a fixed two-page test dataset; never issue an API request."""
+    if results is None:
+        results = {}
+
+    def check(name, ok):
+        results[name] = bool(ok)
+        recorder.event('assertion', name=name, passed=bool(ok))
+        if not ok:
+            raise QAError('fixture assertion failed: ' + name)
+
+    check('search-contract-format', isinstance(contract, dict))
+    pages = contract.get('pages')
+    check('two-mock-pages', isinstance(pages, list) and len(pages) == 2)
+    rows = {}
+    for index, response in enumerate(pages):
+        parsed, exhausted = read_mock_response(response)
+        ids = [row['id_str'] for row in parsed]
+        expected = ['1001'] if index == 0 else ['1001', '1002']
+        check(f'page-{index+1}-rows', sorted(ids) == expected)
+        check(f'page-{index+1}-cursor', exhausted is (index == 1))
+        rows.update((row['id_str'], row) for row in parsed)
+    check('deduplicated-pagination', len(rows) == 2)
+
+    errors = contract.get('errors')
+    expected_errors = {
+        'unauthorized': SessionError, 'forbidden': AccessError,
+        'rateLimited': AccessError, 'temporary': TransientError,
+        'challenge': ChallengeError, 'malformed': ResponseError,
+    }
+    check('mock-error-cases', isinstance(errors, dict) and set(errors) == set(expected_errors))
+    for name, expected in expected_errors.items():
+        try:
+            read_mock_response(errors[name])
+        except (SessionError, AccessError, TransientError, ResponseError) as exc:
+            check('error-' + name, type(exc) is expected)
+        else:
+            check('error-' + name, False)
+    return results
+
+
+def run_search_contract(cdp, recorder, results):
+    """Test mock response compatibility independently of pointer-input QA."""
+    cdp.call('Page.enable')
+    cdp.call('Runtime.enable')
+    cdp.call('Fetch.enable', {'patterns': [{'urlPattern': '*'}]})
+    cdp.started = True
+    res = cdp.call('Page.navigate', {'url': TARGET})
+    if res.get('errorText'):
+        raise QAError('fixture navigation failed')
+    wait_for(cdp, lambda: cdp.evaluate(
+        "document.documentElement.dataset.qaFixture === 'cdp-input-v1'"
+        " && typeof window.qaSearchContract === 'function'"))
+    if not signed_in(cdp):
+        raise QAError('fixture mock session missing')
+    contract = cdp.evaluate('window.qaSearchContract()')
+    verify_search_contract(contract, recorder, results)
+    if cdp.evaluate('location.href') != TARGET:
+        raise QAError('fixture URL changed')
+
+
+def isolated_run(config, output, parent_ns, gateway_path=None, case="input"):
     recorder = Recorder(output)
     process = server = ws = None
-    report = {'status': 'failed', 'target': TARGET, 'seed': config['seed'], 'network_isolation': False, 'checks': {}}
+    report = {'status': 'failed', 'target': TARGET, 'seed': config['seed'], 'network_isolation': False, 'checks': {}, 'case': case}
     try:
         if os.readlink('/proc/self/ns/net') == parent_ns:
             raise QAError('network namespace was not isolated')
@@ -414,7 +522,11 @@ def isolated_run(config, output, parent_ns, gateway_path=None):
                     raise QAError('unexpected DevTools endpoint')
                 import websocket
                 ws = websocket.create_connection(url, timeout=5, suppress_origin=True, http_no_proxy=['127.0.0.1'])
-                run_search(LocalCDP(ws, recorder), config, recorder, report['checks'])
+                cdp = LocalCDP(ws, recorder)
+                if case == 'search':
+                    run_search_contract(cdp, recorder, report['checks'])
+                else:
+                    run_search(cdp, config, recorder, report['checks'])
                 report['status'] = 'passed'
             finally:
                 if ws:
@@ -441,6 +553,7 @@ def isolated_run(config, output, parent_ns, gateway_path=None):
 
 def main():
     parser = argparse.ArgumentParser(description='Isolated fixed-origin CDP fixture QA')
+    parser.add_argument('--case', choices=('input', 'search'), default='input')
     parser.add_argument('--config', type=Path, default=ROOT/'config.json')
     parser.add_argument('--output', type=Path, default=ROOT.parents[1]/'results'/'cdp-local-qa')
     parser.add_argument('--inside-namespace', help=argparse.SUPPRESS)
@@ -451,7 +564,7 @@ def main():
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if args.inside_namespace:
-        return isolated_run(config, args.output, args.inside_namespace, args.gateway_socket)
+        return isolated_run(config, args.output, args.inside_namespace, args.gateway_socket, args.case)
     if sys.platform != 'linux':
         parser.error('Linux network namespace is required')
     parent_ns = os.readlink('/proc/self/ns/net')
@@ -464,7 +577,7 @@ def main():
            'LANG': 'C.UTF-8', 'NO_PROXY': '*', 'no_proxy': '*'}
     command = ['unshare', '--user', '--map-current-user', '--net', '--',
                sys.executable, str(Path(__file__).resolve()), '--config', str(args.config.resolve()),
-               '--output', str(args.output.resolve()), '--inside-namespace', parent_ns]
+               '--output', str(args.output.resolve()), '--case', args.case, '--inside-namespace', parent_ns]
     result = None
     failure_reason = 'network namespace could not start'
     # Unix pathname sockets cross network namespaces without exposing another
@@ -485,7 +598,7 @@ def main():
     if result is None or not (args.output/'report.json').is_file():
         recorder = Recorder(args.output)
         recorder.event('failure', reason=failure_reason)
-        recorder.report(status='failed', target=TARGET, seed=config['seed'], network_isolation=False, checks={}, error=failure_reason)
+        recorder.report(status='failed', target=TARGET, seed=config['seed'], network_isolation=False, checks={}, case=args.case, error=failure_reason)
         recorder.close()
         return 1
     return result.returncode
