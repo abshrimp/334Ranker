@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-SPEC = importlib.util.spec_from_file_location('local_qa', Path(__file__).resolve().parents[1]/'run.py')
+SPEC = importlib.util.spec_from_file_location('local_qa', Path(__file__).resolve().parents[3]/'x_search'/'x_search'/'cdp_collector_ebii.py')
 qa = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(qa)
 
@@ -121,10 +121,15 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
                 self.scroll+=p['deltaY']
                 self.events.append({'type':'wheel','x':x,'y':y})
     fixture=FakeFixture()
-    assertions=qa.run_cases(fixture,c,recorder)
+    assertions=qa.run_search(fixture,c,recorder)
     assert all(assertions.values())
     for key in ('overshoot-reentry','timer-progress','click','scroll'):
         assert (key in assertions)==enabled
+    if enabled:
+        events = fixture.events
+        wheel = next(i for i, e in enumerate(events) if e['type'] == 'wheel')
+        assert events[wheel-1] == {'type': 'pointermove', 'x': 300, 'y': 380}
+        assert all((e['x'], e['y']) == (300, 380) for e in events if e['type'] == 'wheel')
     recorder.close()
 
 

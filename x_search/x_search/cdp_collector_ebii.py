@@ -21,7 +21,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2] / 'qa' / 'cdp_local'
 TARGET_HOST = 'x.ebii.net'
 TARGET = 'https://x.ebii.net/'
 SWITCHES = ('bezier_enabled', 'noise_enabled', 'overshoot_enabled',
@@ -270,7 +270,36 @@ def wait_for(cdp, predicate, timeout=4):
     raise QAError('fixture assertion timed out')
 
 
-def run_cases(cdp, config, recorder, results=None):
+def move_fixture_pointer(cdp, config, rng, current, goal):
+    for x, y, delay_ms in plan_fixture_moves(config, rng, current, goal):
+        cdp.dispatch(type='mouseMoved', x=x, y=y)
+        current = (x, y)
+        if delay_ms:
+            time.sleep(delay_ms/1000)
+    return current
+
+
+def scroll_search(cdp, config, rng, current, check):
+    """Exercise the dedicated fixture's scroll panel, not a live timeline."""
+    scroll_geometry = cdp.evaluate("(() => {const r=document.querySelector('#scrollbox').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+    check('scroll-geometry', isinstance(scroll_geometry, list) and len(scroll_geometry) == 2
+          and 0 <= scroll_geometry[0] <= 850 and 0 <= scroll_geometry[1] <= 600)
+    goal = tuple(scroll_geometry)
+    # Overshoot belongs to the separate button boundary case. Move into the
+    # scroll panel once, then verify wheel handling at its fixed test point.
+    current = move_fixture_pointer(cdp, {**config, 'overshoot_enabled': False}, rng, current, goal)
+    for i in range(config['scroll_rounds']):
+        cdp.dispatch(type='mouseWheel', x=current[0], y=current[1], deltaX=0,
+                     deltaY=rng.randint(config['scroll_min_px'], config['scroll_max_px']))
+        wait_for(cdp, lambda: sum(e['type']=='wheel' for e in cdp.evaluate('window.qaSnapshot().events')) >= i+1)
+    wait_for(cdp, lambda: cdp.evaluate('window.qaSnapshot().scrollTop') > 0)
+    snapshot = cdp.evaluate('window.qaSnapshot()')
+    check('scroll', snapshot['scrollTop'] > 0 and sum(e['type']=='wheel' for e in snapshot['events']) >= config['scroll_rounds'])
+    return current
+
+
+def run_search(cdp, config, recorder, results=None):
+    """Navigate only to the marked QA fixture and execute its input cases."""
     rng = random.Random(config['seed'])
     if results is None:
         results = {}
@@ -288,18 +317,15 @@ def run_cases(cdp, config, recorder, results=None):
         raise QAError('fixture navigation failed')
     wait_for(cdp, lambda: cdp.evaluate("document.documentElement.dataset.qaFixture === 'cdp-input-v1' && typeof window.qaSnapshot === 'function' && typeof window.qaReset === 'function'"))
     check('fixture-url', cdp.evaluate('location.href') == TARGET)
-    cdp.dispatch(type='mouseMoved', x=80, y=120)
+    current = (80, 120)
+    cdp.dispatch(type='mouseMoved', x=current[0], y=current[1])
     cdp.evaluate('window.qaReset()')
     # The target geometry is fixed in the local test fixture.
     geometry = cdp.evaluate("(() => {const r=document.querySelector('#target').getBoundingClientRect();return [r.right-2,r.top+r.height/2]})()")
     check('target-geometry', isinstance(geometry, list) and len(geometry) == 2
           and 8 <= geometry[0] <= 850 and 8 <= geometry[1] <= 600)
     goal = tuple(geometry)
-    path = plan_fixture_moves(config, rng, (80, 120), goal)
-    for x, y, delay_ms in path:
-        cdp.dispatch(type='mouseMoved', x=x, y=y)
-        if delay_ms:
-            time.sleep(delay_ms/1000)
+    current = move_fixture_pointer(cdp, config, rng, current, goal)
     snapshot = cdp.evaluate('window.qaSnapshot()')
     kinds = [e['type'] for e in snapshot['events']]
     check('pointer-events', 'pointermove' in kinds and 'pointerenter' in kinds)
@@ -319,16 +345,7 @@ def run_cases(cdp, config, recorder, results=None):
         cdp.dispatch(type='mouseReleased', x=x, y=y, button='left', clickCount=1)
         check('click', cdp.evaluate('window.qaSnapshot().clicks') == 1)
     if config['scroll_enabled']:
-        scroll_geometry = cdp.evaluate("(() => {const r=document.querySelector('#scrollbox').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
-        check('scroll-geometry', isinstance(scroll_geometry, list) and len(scroll_geometry) == 2
-              and 0 <= scroll_geometry[0] <= 850 and 0 <= scroll_geometry[1] <= 600)
-        for i in range(config['scroll_rounds']):
-            cdp.dispatch(type='mouseWheel', x=scroll_geometry[0], y=scroll_geometry[1], deltaX=0,
-                         deltaY=rng.randint(config['scroll_min_px'], config['scroll_max_px']))
-            wait_for(cdp, lambda: sum(e['type']=='wheel' for e in cdp.evaluate('window.qaSnapshot().events')) >= i+1)
-        wait_for(cdp, lambda: cdp.evaluate('window.qaSnapshot().scrollTop') > 0)
-        snapshot = cdp.evaluate('window.qaSnapshot()')
-        check('scroll', snapshot['scrollTop'] > 0 and sum(e['type']=='wheel' for e in snapshot['events']) >= config['scroll_rounds'])
+        scroll_search(cdp, config, rng, current, check)
     for event in cdp.evaluate('window.qaSnapshot().events'):
         recorder.event('dom-event', **event)
     check('fixture-url-final', cdp.evaluate('location.href') == TARGET)
@@ -385,7 +402,7 @@ def isolated_run(config, output, parent_ns, gateway_path=None):
                     raise QAError('unexpected DevTools endpoint')
                 import websocket
                 ws = websocket.create_connection(url, timeout=5, suppress_origin=True, http_no_proxy=['127.0.0.1'])
-                run_cases(LocalCDP(ws, recorder), config, recorder, report['checks'])
+                run_search(LocalCDP(ws, recorder), config, recorder, report['checks'])
                 report['status'] = 'passed'
             finally:
                 if ws:

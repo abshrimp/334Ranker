@@ -26,8 +26,16 @@ The developer of the mock site should provide:
 - No login, CDN, external images, analytics, redirects, or third-party
   resources. This harness will reject other origins or document navigation.
 
+The runner lives alongside the production CDP collector as
+`x_search/x_search/cdp_collector_ebii.py`, but does not import it or share
+its session/profile configuration. Its `run_search` and `scroll_search`
+functions test the fixture's input-event handling rather than real X search.
 The runner checks the fixture marker and API before emitting test input,
 reads element geometry from the page, and stops on failed assertions.
+The button case exercises the curve, coordinate perturbation and boundary
+overshoot/re-entry. Before the wheel case it moves from the last pointer
+position into the scroll panel and verifies wheel handling there.
+These are bounded UI QA cases, not an account-suspension avoidance mechanism.
 
 ## Setup and run
 
@@ -37,7 +45,7 @@ websocket-client. Install dependencies on the host:
 
 ```bash
 python -m pip install websocket-client pytest
-python qa/cdp_local/run.py
+python x_search/x_search/cdp_collector_ebii.py
 python -m pytest qa/cdp_local/tests
 ```
 
