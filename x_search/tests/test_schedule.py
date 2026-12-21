@@ -49,3 +49,14 @@ def test_unconfirmed_login_retries():
 def test_invalid_timestamp():
     with pytest.raises(ValueError):
         CollectorConfig('334', start_at_ms=-1)
+
+
+def test_prepare_without_scheduled_start():
+    page = page_mock()
+    events = []
+    config = CollectorConfig('334', verify_home_before_search=True)
+    with patch.object(collector, 'wait_for_start', new=AsyncMock()) as wait:
+        asyncio.run(collector.prepare_session(page, config, events.append))
+        wait.assert_not_awaited()
+    assert events == ['login-check', 'browser-ready']
+    page.goto.assert_awaited_once_with('https://x.com/home', wait_until='domcontentloaded', timeout=config.timeout_ms)

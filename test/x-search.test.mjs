@@ -146,3 +146,36 @@ test('jitter defaults and explicit zero are forwarded to local and SSH',async()=
   }
  }
 });
+
+test('optional request pacing settings and bounds',()=>{
+ const c=settings({});
+ assert.equal(c.firstScrollJitterMs,0);assert.equal(c.scrollBatchSize,10);assert.equal(c.scrollBatchPauseMs,0);assert.equal(c.verifyHomeBeforeSearch,false);
+ for(const [key,value] of [['X_SEARCH_FIRST_SCROLL_JITTER_MS','-1'],['X_SEARCH_SCROLL_BATCH_SIZE','0'],['X_SEARCH_SCROLL_BATCH_SIZE','201'],['X_SEARCH_SCROLL_BATCH_PAUSE_MS','60001'],['X_SEARCH_VERIFY_HOME_BEFORE_SEARCH','yes']]){
+  assert.throws(()=>settings({[key]:value}),new RegExp(key));
+ }
+});
+
+test('optional request pacing reaches both backends; home verification is local only',async()=>{
+ const c=settings({X_SEARCH_FIRST_SCROLL_JITTER_MS:'500',X_SEARCH_SCROLL_BATCH_SIZE:'10',X_SEARCH_SCROLL_BATCH_PAUSE_MS:'1000',X_SEARCH_VERIFY_HOME_BEFORE_SEARCH:'true'});
+ const sshEnv={X_SEARCH_BACKEND:'ssh',X_SEARCH_SSH_HOST:'vm.example.com',X_SEARCH_SSH_USER:'ranker',X_SEARCH_SSH_KEY_PATH:'/tmp/id',X_SEARCH_SSH_KNOWN_HOSTS_PATH:'/tmp/hosts'};
+ const mock=mockProcess([{type:'final',tweets:[],pages:1,exhausted:true}],0);
+ for(const env of [{},sshEnv]){
+  for(const config of [c,settings({})]){
+   const enabled=config===c;
+   await searchX('query',config,{env,spawnProcess:(cmd,args,opts)=>{
+    const flags=[['--first-scroll-jitter','500'],['--scroll-batch-size','10'],['--scroll-batch-pause','1000']];
+    if(env.X_SEARCH_BACKEND==='ssh'){
+     for(const [flag,value] of flags)assert.equal(args.at(-1).includes("'"+flag+"' '"+value+"'"),enabled);
+     assert.ok(!args.at(-1).includes('--verify-home-before-search'));
+     return mock('python3',['--ranker','--headless','query']);
+    }
+    for(const [flag,value] of flags){
+     assert.equal(args.includes(flag),enabled);
+     if(enabled)assert.equal(args[args.indexOf(flag)+1],value);
+    }
+    assert.equal(args.includes('--verify-home-before-search'),enabled);
+    return mock(cmd,args,opts);
+   }});
+  }
+ }
+});

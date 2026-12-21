@@ -26,6 +26,10 @@ class CollectorConfig:
     initial_wait_jitter_ms: int = 2000
     scroll_wait_jitter_ms: int = 1000
     scroll_px_jitter: int = 150
+    first_scroll_jitter_ms: int = 0
+    scroll_batch_size: int = 10
+    scroll_batch_pause_ms: int = 0
+    verify_home_before_search: bool = False
 
     def __post_init__(self):
         import math
@@ -52,11 +56,17 @@ class CollectorConfig:
             raise ValueError('profile_lock_timeout_sec は 0〜3600 の整数を指定してください。')
         if type(self.force_storage_state) is not bool:
             raise ValueError('force_storage_state は bool を指定してください。')
-        for v in (self.initial_wait_jitter_ms, self.scroll_wait_jitter_ms):
+        for v in (self.initial_wait_jitter_ms, self.scroll_wait_jitter_ms, self.first_scroll_jitter_ms):
             if type(v) is not int or not 0 <= v <= 60000:
                 raise ValueError('jitter は 0〜60000 ms の整数を指定してください。')
         if type(self.scroll_px_jitter) is not int or not 0 <= self.scroll_px_jitter <= 1000:
             raise ValueError('scroll_px_jitter は 0〜1000 px の整数を指定してください。')
+        if type(self.scroll_batch_size) is not int or not 1 <= self.scroll_batch_size <= 200:
+            raise ValueError('scroll_batch_size は 1〜200 の整数を指定してください。')
+        if type(self.scroll_batch_pause_ms) is not int or not 0 <= self.scroll_batch_pause_ms <= 60000:
+            raise ValueError('scroll_batch_pause_ms は 0〜60000 ms の整数を指定してください。')
+        if type(self.verify_home_before_search) is not bool:
+            raise ValueError('verify_home_before_search は bool を指定してください。')
 
 
 def wait_with_jitter(base_ms, jitter_ms):
@@ -71,3 +81,14 @@ def scroll_with_jitter(base_px, jitter_px):
     # This is not for detection avoidance or simulating human operation.
     limit = min(jitter_px, base_px - 1)
     return base_px - random.randint(0, limit) if limit else base_px
+
+
+def scroll_pause_ms(config, index):
+    # Initial jitter spreads concurrent requests; fixed batch pauses reduce
+    # sustained request load. Neither imitates human actions nor guarantees
+    # avoiding account restrictions or suspensions.
+    if index == 0:
+        return wait_with_jitter(0, config.first_scroll_jitter_ms)
+    if index % config.scroll_batch_size == 0:
+        return config.scroll_batch_pause_ms
+    return 0

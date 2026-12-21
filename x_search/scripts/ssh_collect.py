@@ -21,6 +21,9 @@ LIMITS = {
     '--initial-wait-jitter': (int, 0, 60000),
     '--scroll-wait-jitter': (int, 0, 60000),
     '--scroll-px-jitter': (int, 0, 1000),
+    '--first-scroll-jitter': (int, 0, 60000),
+    '--scroll-batch-size': (int, 1, 200),
+    '--scroll-batch-pause': (int, 0, 60000),
     '--timeout': (int, 100, 120000),
     '--response-timeout': (int, 100, 120000),
     '--max-retries': (int, 0, 4),
@@ -55,7 +58,8 @@ def collector_args(command, now_ms):
             raise ValueError('unsupported option')
         options[flag] = value
     if not ({'--query'} | (set(LIMITS) - {'--start-at-ms','--early-at-ms','--clock-max-error-ms',
-                                      '--initial-wait-jitter','--scroll-wait-jitter','--scroll-px-jitter'})) <= options.keys():
+                                      '--initial-wait-jitter','--scroll-wait-jitter','--scroll-px-jitter',
+                                      '--first-scroll-jitter','--scroll-batch-size','--scroll-batch-pause'})) <= options.keys():
         raise ValueError('missing option')
     if '--early-at-ms' in options and ('--start-at-ms' not in options or int(options['--early-at-ms']) >= int(options['--start-at-ms'])):
         raise ValueError('invalid early schedule')

@@ -80,3 +80,20 @@ sys.exit(collect.main())
     result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_optional_request_pacing_forwarded():
+    args = collector_args(request('--first-scroll-jitter', '500', '--scroll-batch-size', '10',
+                                  '--scroll-batch-pause', '1000'), 100)
+    assert '--first-scroll-jitter=500' in args
+    assert '--scroll-batch-size=10' in args
+    assert '--scroll-batch-pause=1000' in args
+
+
+@pytest.mark.parametrize('flag,value', [
+    ('--first-scroll-jitter', '-1'), ('--scroll-batch-size', '0'),
+    ('--scroll-batch-size', '201'), ('--scroll-batch-pause', '60001'),
+])
+def test_invalid_request_pacing_rejected(flag, value):
+    with pytest.raises(ValueError):
+        collector_args(request(flag, value), 100)

@@ -77,6 +77,10 @@ python -m scripts.collect または x-search コマンドを使用します。�
 | `--force-storage-state` | false | セッション JSON を再注入 |
 | `--initial-wait-jitter` / `--scroll-wait-jitter` | 2000 / 1000 | 追加待機の上限（ms、0〜60000） |
 | `--scroll-px-jitter` | 150 | スクロール量を減らす最大幅（px、0〜1000。0で固定） |
+| `--first-scroll-jitter` | 0 | 初回スクロール前の追加待機上限（ms、0〜60000） |
+| `--scroll-batch-size` | 10 | バッチ休止の間隔（回、1〜200） |
+| `--scroll-batch-pause` | 0 | バッチ間の固定追加休止（ms、0〜60000） |
+| `--verify-home-before-search` | false | 予定のないローカル検索前にログイン確認（CDPは常時確認） |
 | `--chrome-profile` | 未指定 | CDP 専用プロファイル |
 | `--chrome-binary` | google-chrome | Chrome 実行ファイル |
 | `--headless` | false | セッション方式のみ |

@@ -20,6 +20,10 @@ def main():
     parser.add_argument('--initial-wait-jitter', type=int, default=CollectorConfig.initial_wait_jitter_ms)
     parser.add_argument('--scroll-wait-jitter', type=int, default=CollectorConfig.scroll_wait_jitter_ms)
     parser.add_argument('--scroll-px-jitter', type=int, default=CollectorConfig.scroll_px_jitter)
+    parser.add_argument('--first-scroll-jitter', type=int, default=CollectorConfig.first_scroll_jitter_ms)
+    parser.add_argument('--scroll-batch-size', type=int, default=CollectorConfig.scroll_batch_size)
+    parser.add_argument('--scroll-batch-pause', type=int, default=CollectorConfig.scroll_batch_pause_ms)
+    parser.add_argument('--verify-home-before-search', action='store_true')
     parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--max-scroll', type=int, default=100)
@@ -54,7 +58,9 @@ def main():
             response_timeout_ms=args.response_timeout, initial_wait_ms=args.initial_wait, start_at_ms=args.start_at_ms, screenshot_dir=args.screenshot_dir, early_at_ms=args.early_at_ms,
             profile_dir=args.profile_dir, profile_lock_timeout_sec=args.profile_lock_timeout,
             force_storage_state=args.force_storage_state, initial_wait_jitter_ms=args.initial_wait_jitter,
-            scroll_wait_jitter_ms=args.scroll_wait_jitter, scroll_px_jitter=args.scroll_px_jitter)
+            scroll_wait_jitter_ms=args.scroll_wait_jitter, scroll_px_jitter=args.scroll_px_jitter, first_scroll_jitter_ms=args.first_scroll_jitter,
+            scroll_batch_size=args.scroll_batch_size, scroll_batch_pause_ms=args.scroll_batch_pause,
+            verify_home_before_search=args.verify_home_before_search)
     except ValueError as exc:
         parser.error(str(exc))
     try:

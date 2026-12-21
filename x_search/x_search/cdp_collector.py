@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .config import wait_with_jitter, scroll_with_jitter
+from .config import wait_with_jitter, scroll_with_jitter, scroll_pause_ms
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
@@ -330,7 +330,16 @@ def scroll_search(cdp, events, config, status, deadline=None):
     for i in range(config.max_scroll):
         if (events.exhausted and not events.pending) or guard.reason():
             break
+        pause = scroll_pause_ms(config, i) / 1000
         wait = wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms) / 1000
+        if pause:
+            limit = min(guard.deadline, deadline) if deadline is not None else guard.deadline
+            if time.monotonic() + pause + wait >= limit:
+                break
+            # Continue observing network errors during the cooldown.
+            events.pump(pause)
+            if (events.exhausted and not events.pending) or guard.reason() or time.monotonic() + wait >= limit:
+                break
         if deadline is not None and time.monotonic() + wait >= deadline:
             break
         cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':scroll_with_jitter(config.scroll_px, config.scroll_px_jitter)})
