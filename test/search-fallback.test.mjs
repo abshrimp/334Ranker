@@ -53,3 +53,14 @@ test('browser-specific session failures switch to Android',async()=>{
   assert.equal(called,true);assert.equal(result.exhausted,true);
  }
 });
+
+test('disabled Android fallback preserves incomplete browser result',async()=>{
+ const browserResult=p(['1']);const states=[];let called=false;
+ const result=await searchWithFallback({env:{X_SEARCH_ANDROID_FALLBACK:'false'},browser:async()=>browserResult,android:async()=>{called=true;return p(['2'],true);},onFallback:async x=>states.push(x)});
+ assert.equal(called,false);assert.deepEqual(result,browserResult);assert.equal(states[0].reason,'android-disabled');
+});
+test('explicitly enabled Android fallback runs after incomplete browser search',async()=>{
+ let called=false;
+ const result=await searchWithFallback({env:{X_SEARCH_ANDROID_FALLBACK:'true'},browser:async()=>p([]),android:async()=>{called=true;return p(['2'],true);}});
+ assert.equal(called,true);assert.equal(result.exhausted,true);
+});
