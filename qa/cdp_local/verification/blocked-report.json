@@ -1,0 +1,8 @@
+{
+  "status": "failed",
+  "target": "http://127.0.0.1:8080/",
+  "seed": 334,
+  "network_isolation": false,
+  "checks": {},
+  "error": "QAError: isolated loopback activation failed: Cannot open netlink socket: Operation not permitted"
+}
