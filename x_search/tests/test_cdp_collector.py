@@ -259,7 +259,7 @@ def test_final_scroll_guard_stops_without_confirmed_end(monkeypatch):
     config = CollectorConfig('334', max_scroll=100, scroll_wait_ms=2500, scroll_px=3000)
     events = FakeEvents()
     guard = mod.scroll_search(FakeCDP(), events, config, lambda *a, **kw: None)
-    assert len(calls) == 3
+    assert len(calls) == 10
     with pytest.raises(IncompleteSearchError, match='no-new-posts'):
         guard.require_complete(events.exhausted)
 
@@ -551,3 +551,47 @@ def test_default_jitter_and_small_scroll_remain_positive(monkeypatch):
     monkeypatch.setattr(mod.random, 'randint', lambda low, high: high)
     assert mod.scroll_with_jitter(2, 150) == 1
     assert mod.scroll_with_jitter(1, 150) == 1
+
+
+@pytest.mark.parametrize('cursor_only,at_bottom,pending,expected', [
+    (True, True, False, True),
+    (False, True, False, False),
+    (True, False, False, False),
+    (True, True, True, False),
+])
+def test_cursor_only_terminal_at_bottom(monkeypatch, cursor_only, at_bottom, pending, expected):
+    import x_search.cdp_collector as mod
+    clock = [0.0]
+    class FakeCDP(FakeInputDispatch):
+        def call(self, method, params):
+            if method == 'Runtime.evaluate':
+                return {'result': {'value': at_bottom}}
+    class Events:
+        rows = {'1': {}}
+        exhausted = False
+        def pump(self, seconds):
+            clock[0] += seconds
+    events = Events()
+    events.cursor_only = cursor_only
+    events.pending = {'request': 0} if pending else {}
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    config = CollectorConfig('334', max_scroll=10, scroll_wait_ms=2500)
+    statuses = []
+    mod.scroll_search(FakeCDP(), events, config, lambda code, **kw: statuses.append(code))
+    assert events.exhausted is expected
+    assert ('pagination-end' in statuses) is expected
+    if expected:
+        assert statuses.count('scroll') == 3
+
+
+def test_decode_cursor_only_page():
+    import json
+    import x_search.cdp_collector as mod
+    instructions = [
+        {'__typename': 'TimelineReplaceEntry', 'entry': {'content': {'cursor_type': kind, 'value': 'opaque'}}}
+        for kind in ('Top', 'Bottom')
+    ]
+    data = {'search_by_raw_query': {'search_timeline': {'timeline': {'instructions': instructions}}}}
+    assert mod.decode_body({'body': json.dumps(data)}, include_cursor_only=True) == ([], False, True)
+    instructions.append({'__typename': 'TimelineAddEntries', 'entries': []})
+    assert mod.decode_body({'body': json.dumps(data)}, include_cursor_only=True) == ([], False, False)

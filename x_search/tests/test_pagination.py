@@ -30,8 +30,10 @@ def test_scroll_guard():
     guard.observe(10, False)
     guard.observe(10, True)
     assert guard.reason() is None
-    for _ in range(3):
+    for _ in range(9):
         guard.observe(10, False)
+        assert guard.reason() is None
+    guard.observe(10, False)
     assert guard.reason() == 'no-new-posts'
     with pytest.raises(IncompleteSearchError, match='no-new-posts'):
         guard.require_complete(False)

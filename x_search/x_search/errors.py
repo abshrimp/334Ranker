@@ -48,7 +48,7 @@ class ScrollGuard:
     def reason(self):
         if self.clock() >= self.deadline:
             return 'search-time-limit'
-        if self.idle >= 3:
+        if self.idle >= 10:
             return 'no-new-posts'
         return None
 
