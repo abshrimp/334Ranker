@@ -28,6 +28,8 @@ def extract_tweets(entries):
             continue
 
         legacy = as_dict(tweet.get("legacy"))
+        details = as_dict(tweet.get("details"))
+        counts = as_dict(tweet.get("counts"))
         if not isinstance(legacy.get("id_str") or tweet.get("rest_id"), str):
             continue
         entities = as_dict(legacy.get("entities"))
@@ -55,17 +57,17 @@ def extract_tweets(entries):
 
         out.append({
             "id_str": legacy.get("id_str") or tweet.get("rest_id"),
-            "full_text": note.get("text") if isinstance(note.get("text"), str) else legacy.get("full_text"),
+            "full_text": note.get("text") if isinstance(note.get("text"), str) else details.get("full_text", legacy.get("full_text")),
             "retweeted": bool(legacy.get("retweeted_status_result") or legacy.get("retweeted_status_id_str") or tweet.get("retweeted_status_result") or tweet.get("retweeted_status_results") or tweet.get("repost_results")),
             "conversation_id_str": legacy.get("conversation_id_str"),
-            "display_text_range": legacy.get("display_text_range"),
+            "display_text_range": details.get("display_text_range", legacy.get("display_text_range")),
             "is_quote_status": legacy.get("is_quote_status"),
             "user_id_str": legacy.get("user_id_str") or user.get("rest_id"),
-            "favorite_count": legacy.get("favorite_count"),
-            "retweet_count": legacy.get("retweet_count"),
-            "reply_count": legacy.get("reply_count"),
-            "quote_count": legacy.get("quote_count"),
-            "bookmark_count": legacy.get("bookmark_count"),
+            "favorite_count": counts.get("favorite_count", legacy.get("favorite_count")),
+            "retweet_count": counts.get("retweet_count", legacy.get("retweet_count")),
+            "reply_count": counts.get("reply_count", legacy.get("reply_count")),
+            "quote_count": counts.get("quote_count", legacy.get("quote_count")),
+            "bookmark_count": counts.get("bookmark_count", legacy.get("bookmark_count")),
             "views_count": views.get("count"),
             "user_mentions": mentions,
             "user": {
@@ -84,8 +86,8 @@ def extract_tweets(entries):
 
 def timeline_instructions(data):
     try:
-        instructions = data["data"]["search_by_raw_query"]["search_timeline"]["timeline"]["instructions"]
-    except (KeyError, TypeError):
+        instructions = data.get("data", data)["search_by_raw_query"]["search_timeline"]["timeline"]["instructions"]
+    except (KeyError, TypeError, AttributeError):
         return None
     return instructions if isinstance(instructions, list) else None
 
