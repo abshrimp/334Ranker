@@ -117,7 +117,7 @@ test('default scroll cap is 100 and explicit cap is preserved',()=>{
 
 test('jitter settings default to nonzero and validate bounds',()=>{
  const defaults=settings({});
- assert.equal(defaults.initialWaitJitterMs,500);assert.equal(defaults.scrollWaitJitterMs,500);assert.equal(defaults.scrollPxJitter,150);
+ assert.equal(defaults.initialWaitJitterMs,2000);assert.equal(defaults.scrollWaitJitterMs,1000);assert.equal(defaults.scrollPxJitter,150);
  for(const [key,max] of [['X_SEARCH_INITIAL_WAIT_JITTER_MS',60000],['X_SEARCH_SCROLL_WAIT_JITTER_MS',60000],['X_SEARCH_SCROLL_PX_JITTER',1000]]){
   for(const value of ['-1',String(max+1),'0.5','NaN','Infinity'])assert.throws(()=>settings({[key]:value}),new RegExp(key));
  }

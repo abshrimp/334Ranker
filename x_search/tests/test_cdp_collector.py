@@ -493,7 +493,7 @@ def test_scroll_distance_jitter(monkeypatch, jitter, expected):
 def test_default_jitter_and_small_scroll_remain_positive(monkeypatch):
     from x_search import config as mod
     c = CollectorConfig('334')
-    assert (c.initial_wait_jitter_ms, c.scroll_wait_jitter_ms, c.scroll_px_jitter) == (500, 500, 150)
+    assert (c.initial_wait_jitter_ms, c.scroll_wait_jitter_ms, c.scroll_px_jitter) == (2000, 1000, 150)
     monkeypatch.setattr(mod.random, 'randint', lambda low, high: high)
     assert mod.scroll_with_jitter(2, 150) == 1
     assert mod.scroll_with_jitter(1, 150) == 1

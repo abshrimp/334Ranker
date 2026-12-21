@@ -23,8 +23,8 @@ class CollectorConfig:
     profile_dir: str | None = None
     profile_lock_timeout_sec: int = 30
     force_storage_state: bool = False
-    initial_wait_jitter_ms: int = 500
-    scroll_wait_jitter_ms: int = 500
+    initial_wait_jitter_ms: int = 2000
+    scroll_wait_jitter_ms: int = 1000
     scroll_px_jitter: int = 150
 
     def __post_init__(self):

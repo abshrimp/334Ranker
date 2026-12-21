@@ -51,8 +51,8 @@ restrict,command="/home/ubuntu/334Ranker/x_search/.venv/bin/python /home/ubuntu/
 | --- | --- | --- |
 | Variable | `X_SEARCH_BACKEND` | ssh |
 | Variable | `X_SEARCH_SSH_PORT` | 22（任意） |
-| Variable | `X_SEARCH_INITIAL_WAIT_JITTER_MS` | 500（本検索の初期待機への追加 ms 上限、0〜60000） |
-| Variable | `X_SEARCH_SCROLL_WAIT_JITTER_MS` | 500（各スクロールへの追加待機 ms 上限、0〜60000） |
+| Variable | `X_SEARCH_INITIAL_WAIT_JITTER_MS` | 2000（本検索の初期待機への追加 ms 上限、0〜60000） |
+| Variable | `X_SEARCH_SCROLL_WAIT_JITTER_MS` | 1000（各スクロールへの追加待機 ms 上限、0〜60000） |
 | Variable | `X_SEARCH_SCROLL_PX_JITTER` | 150（スクロール量の減少幅上限 px、0〜1000） |
 | Secret | `X_SEARCH_SSH_HOST` | VM の DNS 名 / IP |
 | Secret | `X_SEARCH_SSH_USER` | VM のユーザー |
