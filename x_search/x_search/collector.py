@@ -11,7 +11,7 @@ from uuid import uuid4
 from urllib.parse import quote, urlsplit
 from patchright.async_api import async_playwright, Error as PatchrightError, TimeoutError as PatchrightTimeout
 from .clock import now_ms
-from .config import CollectorConfig, wait_with_jitter, scroll_with_jitter
+from .config import CollectorConfig, wait_with_jitter, scroll_with_jitter, scroll_pause_ms
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import parse_search_timeline, timeline_instructions, pagination_status
 from .storage import load_session, has_valid_session_cookie
@@ -88,7 +88,7 @@ async def prepare_session(page, config, on_status=None):
         raise SessionError('ログインまたはアカウント確認画面に移動しました。', detail='browser-login-required' if urlsplit(page.url).path.rstrip('/') in ('/login', '/i/flow/login') else 'account-verification')
     if on_status is not None:
         on_status('browser-ready')
-    if config.start_at_ms > now_ms():
+    if config.start_at_ms is not None and config.start_at_ms > now_ms():
         if on_status is not None:
             on_status('waiting-for-start')
         await wait_for_start(config.start_at_ms)
@@ -286,7 +286,7 @@ async def _attempt_in_profile(p, config, state, profile_dir, on_progress=None, o
                 on_status('session-validated')
         page = context.pages[0] if context.pages else await context.new_page()
         page.set_default_timeout(config.timeout_ms)
-        if config.start_at_ms is not None:
+        if config.start_at_ms is not None or config.verify_home_before_search:
             await prepare_session(page, config, on_status)
         page.on('response', on_response)
         listening = True
@@ -309,8 +309,18 @@ async def _attempt_in_profile(p, config, state, profile_dir, on_progress=None, o
         for i in range(config.max_scroll):
             if (exhausted and not pending) or guard.reason():
                 break
+            pause = scroll_pause_ms(config, i)
+            wait = None
+            if pause:
+                wait = wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms)
+                if time.monotonic() + (pause + wait) / 1000 >= guard.deadline:
+                    break
+                await page.wait_for_timeout(pause)
+                check_failures()
+                if (exhausted and not pending) or guard.reason() or time.monotonic() + wait / 1000 >= guard.deadline:
+                    break
             await page.mouse.wheel(0, scroll_with_jitter(config.scroll_px, config.scroll_px_jitter))
-            await page.wait_for_timeout(wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms))
+            await page.wait_for_timeout(wait if wait is not None else wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms))
             await capture(f'03-scroll-{i + 1:03d}')
             check_failures()
             guard.observe(len(collected), bool(pending))
