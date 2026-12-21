@@ -28,7 +28,7 @@ def test_disabled_pacing_has_no_rng_calls(monkeypatch):
 
 
 @pytest.mark.parametrize('deadline,restricted,expected', [
-    (None, False, [0.5, 'wheel', 2.5, 1.0, 'wheel', 2.5]),
+    (None, False, [0.5, 'wheel', 4.0, 1.0, 'wheel', 4.0]),
     (3.0, False, []),
     (None, True, [0.5]),
 ])
@@ -50,7 +50,7 @@ def test_cdp_pacing_observes_deadlines_and_access_errors(monkeypatch, deadline, 
             clock[0] += seconds
             if restricted:
                 raise AccessError('restricted')
-            if seconds == 2.5:
+            if seconds == 4.0:
                 self.rows[str(clock[0])] = {}
     def call(method, params):
         assert method == 'Input.dispatchMouseEvent'
@@ -68,7 +68,7 @@ def test_cdp_pacing_observes_deadlines_and_access_errors(monkeypatch, deadline, 
 
 
 @pytest.mark.parametrize('restricted,expected', [
-    (False, [5, 500, 'wheel', 2500, 1000, 'wheel', 2500]),
+    (False, [5, 500, 'wheel', 4000, 1000, 'wheel', 4000]),
     (True, [5, 500]),
 ])
 def test_local_pacing_and_access_stop(monkeypatch, restricted, expected):
@@ -83,7 +83,7 @@ def test_local_pacing_and_access_stop(monkeypatch, restricted, expected):
         if restricted and ms == 500:
             listeners['response'](SimpleNamespace(url='https://x.com/i/api/SearchTimeline', status=429, headers={}))
     async def wheel(x, y):
-        assert (x, y) == (0, 3000)
+        assert (x, y) == (0, 800)
         log.append('wheel')
     page = SimpleNamespace(url='https://x.com/search', on=lambda event, cb: listeners.update({event: cb}),
                            remove_listener=Mock(), set_default_timeout=Mock(),
