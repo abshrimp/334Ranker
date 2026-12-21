@@ -598,7 +598,9 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
     try:
         # Startup retries end before the first X navigation. Never retry account or search failures.
-        return run_search(cdp, config, on_progress, status, on_early)
+        rows = run_search(cdp, config, on_progress, status, on_early)
+        time.sleep(3)
+        return rows
     except SessionError as exc:
         save_session_diagnostic(cdp, profile, status, exc.detail)
         raise
