@@ -157,6 +157,14 @@ try {
   console.log('[merge] Early: '+earlyRows.length+' | Primary: '+result.rows.length+' | Unique: '+combined.rows.length);
   if(metadata.early.state==='captured')metadata.early.earlyOnlyRows=combined.rows.filter(row=>row.earlyOnly).length;
   else if(earlyAt!==null&&metadata.early.state!=='skipped')metadata.early.state='failed';
+  if(!officialTask&&c.officialSearch){
+    // A late or skipped early snapshot must not suppress the one-second API supplement.
+    // Use the final browser ranking to exclude already discovered users.
+    const snapshot=makeReport(combined);
+    metadata.official={state:'checking'};
+    console.log('[official] No early snapshot; scheduling one-second supplement from final search ranking ('+snapshot.participants+' users)');
+    officialTask=checkEarlyOfficial(snapshot,target,cutoff,c,{wait:correctedWait,log:message=>console.log('[official] '+message)});
+  }
   if(officialTask){
     console.log('[official] Awaiting supplement result');
     const official=await officialTask;
