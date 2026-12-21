@@ -19,7 +19,9 @@ The developer of the mock site should provide:
 - `window.qaReset()` clears event records, click count and scroll position.
 - `window.qaSnapshot()` returns an object with `events` (array), `clicks`
   (number), `ticks` (a periodically increasing number), and `scrollTop`
-  (number). Each event record contains `type`, `x`, `y`, and optionally
+  (number), and `signedIn` (boolean mock session state, not a real account).
+  Set `signedIn` to true for the authenticated fixture test and false to
+  exercise the unauthenticated stop condition. Each event record contains `type`, `x`, `y`, and optionally
   `t_ms`, `delta_y`, and `target`. Log pointermove, pointerenter,
   pointerleave, click, wheel, and scroll events. Pointer enter/leave must refer
   to the test button.
@@ -27,13 +29,13 @@ The developer of the mock site should provide:
   resources. This harness will reject other origins or document navigation.
 
 The runner lives alongside the production CDP collector as
-`x_search/x_search/cdp_collector_ebii.py`, and shares only the site-independent
-CDP command transport and loopback debugger discovery in `cdp_transport.py`.
-It does not import the production collector or share its session/profile
-configuration. Its `run_search` and `scroll_search`
+`x_search/x_search/cdp_collector_ebii.py`, but does not import it or share
+its session/profile configuration. Its `run_search` and `scroll_search`
 functions test the fixture's input-event handling rather than real X search.
 The runner checks the fixture marker and API before emitting test input,
-reads element geometry from the page, and stops on failed assertions.
+checks the synthetic session through `signed_in()`, reads element geometry
+from the page, and stops before sending input if the mock session is absent
+or any assertion fails.
 The button case exercises the curve, coordinate perturbation and boundary
 overshoot/re-entry. Before the wheel case it moves from the last pointer
 position into the scroll panel and verifies wheel handling there.

@@ -19,11 +19,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
-
-# Retain direct script execution, including the isolated child process.
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from x_search.cdp_transport import CDP, page_target
+from urllib.request import build_opener, ProxyHandler
 
 ROOT = Path(__file__).resolve().parents[2] / 'qa' / 'cdp_local'
 TARGET_HOST = 'x.ebii.net'
@@ -209,13 +205,18 @@ def plan_fixture_moves(config, rng, start, goal):
     return moves
 
 
-class LocalCDP(CDP):
+class LocalCDP:
     def __init__(self, ws, recorder):
-        import websocket
-        super().__init__(ws, timeout=10, timeout_error=websocket.WebSocketTimeoutException)
+        self.ws = ws
         self.recorder = recorder
+        self.counter = 0
         self.started = False
         self.blocked = False
+
+    def send(self, method, params):
+        self.counter += 1
+        self.ws.send(json.dumps({'id': self.counter, 'method': method, 'params': params}))
+        return self.counter
 
     def on_event(self, item):
         method, p = item.get('method'), item.get('params', {})
@@ -234,6 +235,20 @@ class LocalCDP(CDP):
                 self.recorder.event('blocked-navigation')
         if self.blocked:
             raise QAError('unexpected URL; test stopped')
+
+    def call(self, method, params=None):
+        ident = self.send(method, params or {})
+        cutoff = time.monotonic()+10
+        while time.monotonic() < cutoff:
+            self.ws.settimeout(max(.01, cutoff-time.monotonic()))
+            item = json.loads(self.ws.recv())
+            if item.get('id') == ident:
+                if 'error' in item:
+                    raise QAError('CDP error: ' + method)
+                return item.get('result', {})
+            if 'method' in item:
+                self.on_event(item)
+        raise QAError('CDP timeout: ' + method)
 
     def evaluate(self, expression):
         response = self.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True})
@@ -283,6 +298,17 @@ def scroll_search(cdp, config, rng, current, check):
     return current
 
 
+def signed_in(cdp):
+    """Read the fixture's synthetic authentication state, without credentials."""
+    if cdp.evaluate('location.href') != TARGET:
+        return False
+    return cdp.evaluate(
+        "document.documentElement.dataset.qaFixture === 'cdp-input-v1'"
+        " && typeof window.qaSnapshot === 'function'"
+        " && window.qaSnapshot().signedIn === true"
+    ) is True
+
+
 def run_search(cdp, config, recorder, results=None):
     """Navigate only to the marked QA fixture and execute its input cases."""
     rng = random.Random(config['seed'])
@@ -302,6 +328,7 @@ def run_search(cdp, config, recorder, results=None):
         raise QAError('fixture navigation failed')
     wait_for(cdp, lambda: cdp.evaluate("document.documentElement.dataset.qaFixture === 'cdp-input-v1' && typeof window.qaSnapshot === 'function' && typeof window.qaReset === 'function'"))
     check('fixture-url', cdp.evaluate('location.href') == TARGET)
+    check('mock-signed-in', signed_in(cdp))
     current = (80, 120)
     cdp.dispatch(type='mouseMoved', x=current[0], y=current[1])
     cdp.evaluate('window.qaReset()')
@@ -369,7 +396,22 @@ def isolated_run(config, output, parent_ns, gateway_path=None):
                     '--proxy-server=http://127.0.0.1:'+str(server.server_address[1]),
                     '--proxy-bypass-list=<-loopback>', 'about:blank'],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                url = page_target(Path(profile), process, 15, blank_only=True)
+                marker = Path(profile)/'DevToolsActivePort'
+                deadline = time.monotonic()+15
+                while not marker.is_file():
+                    if process.poll() is not None or time.monotonic()>=deadline:
+                        raise QAError('Chrome did not start')
+                    time.sleep(.05)
+                port = int(marker.read_text().splitlines()[0])
+                opener = build_opener(ProxyHandler({}))
+                targets = json.load(opener.open(f'http://127.0.0.1:{port}/json/list', timeout=5))
+                target = next((t for t in targets if t.get('type')=='page' and t.get('url')=='about:blank'), None)
+                if target is None:
+                    raise QAError('no blank QA tab')
+                url = target['webSocketDebuggerUrl']
+                parsed = urlsplit(url)
+                if parsed.scheme != 'ws' or parsed.hostname != '127.0.0.1' or parsed.port != port:
+                    raise QAError('unexpected DevTools endpoint')
                 import websocket
                 ws = websocket.create_connection(url, timeout=5, suppress_origin=True, http_no_proxy=['127.0.0.1'])
                 run_search(LocalCDP(ws, recorder), config, recorder, report['checks'])

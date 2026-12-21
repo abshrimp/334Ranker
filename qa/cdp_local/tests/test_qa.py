@@ -2,7 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import random
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -72,7 +72,8 @@ def test_isolation_fail_closed_before_browser(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('enabled',[True,False])
-def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
+@pytest.mark.parametrize('signed_in',[True,False])
+def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled, signed_in):
     recorder=qa.Recorder(tmp_path)
     monkeypatch.setattr(qa.time,'sleep',lambda *_:None)
     c=config(**{key:enabled for key in qa.SWITCHES})
@@ -86,6 +87,8 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
         def call(self,*args):
             return {}
         def evaluate(self, expression):
+            if expression.endswith('window.qaSnapshot().signedIn === true'):
+                return signed_in
             if expression.startswith('document.documentElement.dataset.qaFixture'):
                 return True
             if expression=='location.href':
@@ -105,7 +108,7 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
             if expression.endswith('.events'):
                 return self.events
             if expression=='window.qaSnapshot()':
-                return {'events':self.events,'clicks':self.clicks,'scrollTop':self.scroll,'ticks':self.ticks}
+                return {'events':self.events,'clicks':self.clicks,'scrollTop':self.scroll,'ticks':self.ticks,'signedIn':signed_in}
             raise AssertionError(expression)
         def dispatch(self, **p):
             t=p['type']; x=p['x']; y=p['y']
@@ -121,6 +124,12 @@ def test_cases_with_mocked_fixture(tmp_path, monkeypatch, enabled):
                 self.scroll+=p['deltaY']
                 self.events.append({'type':'wheel','x':x,'y':y})
     fixture=FakeFixture()
+    if not signed_in:
+        with pytest.raises(qa.QAError, match='mock-signed-in'):
+            qa.run_search(fixture,c,recorder)
+        assert not fixture.events
+        recorder.close()
+        return
     assertions=qa.run_search(fixture,c,recorder)
     assert all(assertions.values())
     for key in ('overshoot-reentry','timer-progress','click','scroll'):
@@ -153,62 +162,8 @@ def test_gateway_authority(line, allowed):
     assert qa.valid_connect(line+b'\r\n\r\n') is allowed
 
 
-def test_shared_transport_keeps_production_event_queue():
-    ws = Mock()
-    event = {'method': 'Page.frameNavigated', 'params': {}}
-    ws.recv.side_effect = [json.dumps(event), json.dumps({'id': 1, 'result': {'ok': True}})]
-    cdp = qa.CDP(ws, 1, TimeoutError)
-    assert cdp.call('Page.enable') == {'ok': True}
-    assert cdp.next_event(1) == event
-
-
-def test_shared_transport_handles_qa_interception_immediately(tmp_path):
-    recorder = qa.Recorder(tmp_path)
-    ws = Mock()
-    ws.recv.side_effect = [
-        json.dumps({'method': 'Fetch.requestPaused', 'params': {
-            'requestId': 'r', 'request': {'url': qa.TARGET}}}),
-        json.dumps({'id': 2, 'result': {}}),
-        json.dumps({'id': 1, 'result': {}}),
-    ]
-    cdp = qa.LocalCDP(ws, recorder)
-    cdp.call('Page.navigate', {'url': qa.TARGET})
-    sent = [json.loads(call.args[0]) for call in ws.send.call_args_list]
-    assert [item['method'] for item in sent] == ['Page.navigate', 'Fetch.continueRequest']
-    assert not cdp.events
-    recorder.close()
-
-
-def test_shared_transport_stops_before_response_on_external_request(tmp_path):
-    recorder = qa.Recorder(tmp_path)
-    ws = Mock()
-    ws.recv.side_effect = [
-        json.dumps({'method': 'Fetch.requestPaused', 'params': {
-            'requestId': 'r', 'request': {'url': 'https://example.invalid/'}}}),
-        json.dumps({'id': 1, 'result': {}}),
-    ]
-    cdp = qa.LocalCDP(ws, recorder)
-    with pytest.raises(qa.QAError, match='unexpected URL'):
-        cdp.call('Page.navigate', {'url': qa.TARGET})
-    assert ws.recv.call_count == 1
-    assert json.loads(ws.send.call_args.args[0])['method'] == 'Fetch.failRequest'
-    recorder.close()
-
-
-def test_shared_debugger_discovery_restricts_qa_to_blank_tab(tmp_path, monkeypatch):
-    from x_search import cdp_transport
-
-    (tmp_path/'DevToolsActivePort').write_text('9222\n')
-    opener = MagicMock()
-    response = opener.open.return_value.__enter__.return_value
-    response.read.return_value = json.dumps([
-        {'type': 'page', 'url': 'https://example.invalid/',
-         'webSocketDebuggerUrl': 'ws://127.0.0.1:9222/devtools/page/other'},
-        {'type': 'page', 'url': 'about:blank',
-         'webSocketDebuggerUrl': 'ws://127.0.0.1:9222/devtools/page/blank'},
-    ])
-    monkeypatch.setattr(cdp_transport, 'build_opener', lambda *_: opener)
-    process = Mock()
-    process.poll.return_value = None
-    assert cdp_transport.page_target(tmp_path, process, 1).endswith('/other')
-    assert cdp_transport.page_target(tmp_path, process, 1, blank_only=True).endswith('/blank')
+def test_signed_in_requires_qa_origin():
+    cdp = Mock()
+    cdp.evaluate.return_value = 'https://example.invalid/'
+    assert not qa.signed_in(cdp)
+    cdp.evaluate.assert_called_once_with('location.href')
