@@ -8,7 +8,7 @@ import {searchBackend} from '../src/x-search-ssh.mjs';
 import {earlySearchAt,browserPreparationAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
 import {rankLive} from '../src/live-ranking.mjs';
-import {checkEarlyOfficial,applyOfficialSupplement} from '../src/official-search.mjs';
+import {checkEarlyOfficial,applyOfficialSupplement,recoverOfficial,warnOfficialFallback} from '../src/official-search.mjs';
 import {enrichOfficialProfiles} from '../src/profile-enrichment.mjs';
 import {Publisher} from '../src/publish.mjs';
 import {saveReport} from '../src/report.mjs';
@@ -172,6 +172,19 @@ try {
       console.log('[official] Added: '+official.rows.length+' | Received: '+official.metadata.received+' | Pages: '+official.metadata.pages+' | Excluded: '+official.metadata.excluded+' | Unlisted: '+official.metadata.omitted);
     }else{
       console.warn('[official] Optional supplement failed; continuing with primary search: '+official.metadata.reason);
+    }
+  }
+  if(!combined.exhausted){
+    console.warn('[official] Final search incomplete; starting full-window recovery');
+    const notified=await warnOfficialFallback(day);
+    if(!notified)console.warn('[official] Discord warning unavailable or failed');
+    const recovery=await recoverOfficial(combined,target,cutoff,c,{wait:correctedWait,log:message=>console.log('[official fallback] '+message)});
+    combined=recovery.result;
+    metadata.officialFallback={...recovery.metadata,discordNotified:notified};
+    if(['completed','partial'].includes(recovery.metadata.state)){
+      const enriched=await enrichOfficialProfiles(combined.rows,c,{log:message=>console.log('[profiles] '+message)});
+      combined={...combined,rows:enriched.rows};
+      metadata.officialFallback.profiles=enriched.summary;
     }
   }
   console.log('[ranking] Building '+(combined.exhausted?'final':'provisional')+' report');
