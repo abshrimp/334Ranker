@@ -17,9 +17,10 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from .clock import now_ms
-from .config import wait_with_jitter, scroll_with_jitter, scroll_pause_ms
+from .config import wait_with_jitter, scroll_with_jitter
 from .errors import AccessError, ChallengeError, CollectionError, ResponseError, SessionError, TransientError, ScrollGuard
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
+
 
 def check_status(status, headers=None):
     if any(k.lower() == 'cf-mitigated' and str(v).lower() == 'challenge'
@@ -34,10 +35,12 @@ def check_status(status, headers=None):
     if status >= 400:
         raise ResponseError(f'HTTP {status}: unexpected response; stopped')
 
+
 def login_url(url):
     u = urlsplit(url)
     path = u.path.rstrip('/')
     return u.hostname == 'x.com' and (path in ('/login', '/account/access') or path.startswith('/i/flow/'))
+
 
 def decode_body(body):
     try:
@@ -53,6 +56,7 @@ def decode_body(body):
     if instructions is None:
         raise ResponseError('Unrecognized search response structure')
     return parse_search_timeline(data), pagination_status(instructions)
+
 
 class CDP:
     def __init__(self, ws, timeout, timeout_error):
@@ -96,15 +100,22 @@ class CDP:
             return self.events.popleft()
         return self.receive(timeout)
 
+    def dispatch(self, **params):
+        """Send an Input.dispatchMouseEvent command."""
+        self.call('Input.dispatchMouseEvent', params)
+
+
 class ChromeStartupError(TransientError):
     def __init__(self, detail):
         self.detail = detail
         super().__init__('Chrome startup failed: '+detail)
 
+
 class ChromeConfigurationError(CollectionError):
     def __init__(self, detail):
         self.detail = detail
         super().__init__('Chrome configuration error: '+detail)
+
 
 class ProfileBusy(CollectionError):
     detail = 'profile-in-use'
@@ -154,6 +165,7 @@ def page_target(profile, process, timeout):
             pass
         time.sleep(0.1)
     raise ChromeStartupError('startup-timeout')
+
 
 class SearchEvents:
     def __init__(self, cdp, config, progress, status):
@@ -231,11 +243,13 @@ class SearchEvents:
             if event is not None:
                 self.handle(event)
 
+
 def navigate(cdp, url):
     result = cdp.call('Page.navigate', {'url': url})
     if result.get('errorText'):
         raise ResponseError('Chrome navigation failed')
     return result.get('loaderId')
+
 
 def session_state(cdp):
     result = cdp.call('Runtime.evaluate', {
@@ -316,6 +330,72 @@ def wait_until(events, at_ms):
         events.pump(min(0.25, max(0, (at_ms-now_ms())/1000)))
 
 
+# ---------------------------------------------------------------------------
+# Input synthesis: bezier path, coordinate noise, overshoot, step interval,
+# mouse move, click, wheel scroll.
+# ---------------------------------------------------------------------------
+
+def plan_pointer_moves(config, rng, start, goal):
+    """Generate a bezier-interpolated pointer path with optional noise and overshoot.
+
+    config fields (all optional, with safe defaults):
+      bezier_enabled       bool   default True
+      noise_enabled        bool   default False
+      overshoot_enabled    bool   default False
+      seed                 int    default random
+      steps_min, steps_max int    default 12..32
+      control_offset_px    int    default 24
+      noise_px             int    default 2
+      overshoot_px         int    default 12
+      step_wait_min_ms     int    default 4
+      step_wait_max_ms     int    default 18
+    """
+    get = lambda k, d: getattr(config, k, d)
+    x0, y0 = start
+    x1, y1 = goal
+    offset = get('control_offset_px', 24) if get('bezier_enabled', True) else 0
+    cx = (x0 + x1) / 2 + (rng.randint(-offset, offset) if offset else 0)
+    cy = (y0 + y1) / 2 + (rng.randint(-offset, offset) if offset else 0)
+    steps_min = max(2, get('steps_min', 12))
+    steps_max = max(steps_min, get('steps_max', 32))
+    steps = rng.randint(steps_min, steps_max)
+    moves = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        if i == steps:
+            x, y = goal
+        else:
+            x = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x1
+            y = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1
+            noise = get('noise_px', 2) if get('noise_enabled', False) else 0
+            if noise:
+                x += rng.randint(-noise, noise)
+                y += rng.randint(-noise, noise)
+        delay = rng.randint(get('step_wait_min_ms', 4), get('step_wait_max_ms', 18))
+        moves.append((round(x, 3), round(y, 3), delay))
+    if get('overshoot_enabled', False):
+        over = rng.randint(4, max(4, get('overshoot_px', 12)))
+        moves.append((x1 + over, y1, get('step_wait_min_ms', 4)))
+        moves.append((x1, y1, get('step_wait_min_ms', 4)))
+    return moves
+
+
+def move_pointer(cdp, config, rng, current, goal):
+    """Dispatch a synthesized pointer path from current to goal via CDP."""
+    for x, y, delay_ms in plan_pointer_moves(config, rng, current, goal):
+        cdp.dispatch(type='mouseMoved', x=x, y=y)
+        current = (x, y)
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
+    return current
+
+
+def click_point(cdp, x, y):
+    """Synthesize a left-button click at (x, y)."""
+    cdp.dispatch(type='mousePressed', x=x, y=y, button='left', clickCount=1)
+    cdp.dispatch(type='mouseReleased', x=x, y=y, button='left', clickCount=1)
+
+
 def start_search(cdp, events, config, status, code):
     events.searching = True
     status(code, startedAtMs=now_ms())
@@ -325,24 +405,25 @@ def start_search(cdp, events, config, status, code):
 
 
 def scroll_search(cdp, events, config, status, deadline=None):
-    """Bound both phases; only final collection requires a confirmed end."""
+    """Bound both phases; only final collection requires a confirmed end.
+
+    Each wheel event is preceded by a synthesized pointer move into the
+    timeline column so the scroll target is stable across layouts. The
+    pointer starts at a neutral position and is moved once before scrolling.
+    """
     guard = ScrollGuard(len(events.rows))
+    rng = getattr(config, 'rng', None) or __import__('random').Random(getattr(config, 'seed', None))
+    # Neutral start, then move into the timeline column (center-ish of viewport).
+    current = (80, 120)
+    current = move_pointer(cdp, config, rng, current, (500, 450))
     for i in range(config.max_scroll):
         if (events.exhausted and not events.pending) or guard.reason():
             break
-        pause = scroll_pause_ms(config, i) / 1000
         wait = wait_with_jitter(config.scroll_wait_ms, config.scroll_wait_jitter_ms) / 1000
-        if pause:
-            limit = min(guard.deadline, deadline) if deadline is not None else guard.deadline
-            if time.monotonic() + pause + wait >= limit:
-                break
-            # Continue observing network errors during the cooldown.
-            events.pump(pause)
-            if (events.exhausted and not events.pending) or guard.reason() or time.monotonic() + wait >= limit:
-                break
         if deadline is not None and time.monotonic() + wait >= deadline:
             break
-        cdp.call('Input.dispatchMouseEvent', {'type':'mouseWheel','x':500,'y':450,'deltaX':0,'deltaY':scroll_with_jitter(config.scroll_px, config.scroll_px_jitter)})
+        delta = scroll_with_jitter(config.scroll_px, config.scroll_px_jitter)
+        cdp.dispatch(type='mouseWheel', x=current[0], y=current[1], deltaX=0, deltaY=delta)
         if deadline is not None:
             wait = min(wait, max(0, deadline - time.monotonic()))
         events.pump(wait)
@@ -417,6 +498,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
         raise ResponseError('No confirmed complete search response')
     guard.require_complete(final.exhausted)
     return list(final.rows.values())
+
 
 def close_chrome(process, ws, cdp):
     if cdp is not None and process.poll() is None:
