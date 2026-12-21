@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--verify-home-before-search', action='store_true')
     parser.add_argument('--chrome-binary', default='google-chrome')
     parser.add_argument('--headless', action='store_true')
-    parser.add_argument('--max-scroll', type=int, default=100)
+    parser.add_argument('--max-scroll', type=int, default=400)
     parser.add_argument('--scroll-wait', type=int, default=4000)
     parser.add_argument('--scroll-px', type=int, default=800)
     parser.add_argument('--output', default='-')
