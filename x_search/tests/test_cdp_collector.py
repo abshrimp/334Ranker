@@ -595,3 +595,82 @@ def test_decode_cursor_only_page():
     assert mod.decode_body({'body': json.dumps(data)}, include_cursor_only=True) == ([], False, True)
     instructions.append({'__typename': 'TimelineAddEntries', 'entries': []})
     assert mod.decode_body({'body': json.dumps(data)}, include_cursor_only=True) == ([], False, False)
+
+
+def test_early_network_diagnostic_tracks_requests_before_headers_and_sanitizes(monkeypatch):
+    import x_search.cdp_collector as mod
+    clock = [0.]
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    events = SearchEvents(None, CollectorConfig('334'), None, None)
+    events.searching = True
+    events.loader = 'early'
+    events.diagnostic = mod.EarlyNetworkDiagnostic()
+    url = 'https://x.com/i/api/graphql/example/SearchTimeline?private=secret'
+    def event(method, **fields):
+        events.handle({'method': 'Network.' + method, 'params': fields})
+    event('requestWillBeSent', requestId='r', loaderId='early', type='Fetch', request={'url':url})
+    clock[0] = 2
+    event('loadingFailed', requestId='r', errorText='net::ERR_CONNECTION_RESET')
+    event('requestWillBeSent', requestId='other', loaderId='early', request={'url':'https://x.com/i/api/graphql/example/OtherOperation'})
+    event('requestWillBeSent', requestId='old', loaderId='home', request={'url':url})
+    event('requestWillBeSent', requestId='preflight', loaderId='early', type='Preflight', request={'url':url})
+    result = events.diagnostic.summary()
+    assert result == dict(requests=1, responses=0, finished=0, failed=1,
+                          otherGraphql=1, loaderMismatch=1,
+                          failure='net::ERR_CONNECTION_RESET', elapsedMs=2000,
+                          firstRequestMs=0, firstResponseMs=None)
+    assert not events.pending and events.pages == 0
+    assert 'secret' not in json.dumps(result)
+    event('loadingFailed', requestId='r', errorText='private secret')
+    assert events.diagnostic.summary()['failure'] == 'other'
+
+
+@pytest.mark.parametrize('final_at,expected_early', [(60000, True), (22000, False)])
+def test_early_wait_is_independent_and_respects_final_deadline(monkeypatch, final_at, expected_early):
+    import x_search.cdp_collector as mod
+    clock = [0.]
+    calls = []
+    class Events:
+        def __init__(self, *args):
+            self.pages = 0
+            self.rows = {}
+            self.pending = {}
+            self.main_frame = 'main'
+            self.exhausted = False
+            self.phase = None
+        def pump(self, seconds):
+            clock[0] += seconds
+            if (self.phase == 'early-page-open' and clock[0] >= 25 and not getattr(self, 'first_only', False)) or self.phase == 'page-open':
+                self.pages = 1
+                self.exhausted = True
+    def start(cdp, events, config, status, code):
+        events.phase = code
+        calls.append((code, round(clock[0]*1000)))
+    monkeypatch.setattr(mod, 'SearchEvents', Events)
+    monkeypatch.setattr(mod, 'navigate', lambda *a: 'home')
+    monkeypatch.setattr(mod, 'signed_in', lambda *a: True)
+    monkeypatch.setattr(mod, 'start_search', start)
+    monkeypatch.setattr(mod, 'now_ms', lambda: round(clock[0]*1000))
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: clock[0])
+    snapshots = []
+    config = CollectorConfig('334', early_at_ms=0, start_at_ms=final_at,
+                             response_timeout_ms=20000, initial_wait_ms=0,
+                             initial_wait_jitter_ms=0, max_scroll=0)
+    mod.run_search(fake_cdp(lambda *a: {}), config, on_early=lambda rows,pages:snapshots.append(pages))
+    assert bool(snapshots) == expected_early
+    assert calls[-1] == ('page-open', final_at)
+
+
+def test_early_screenshot_is_bounded_and_skipped_near_deadline(monkeypatch, tmp_path):
+    import x_search.cdp_collector as mod
+    calls = []
+    cdp = SimpleNamespace(timeout=20)
+    monkeypatch.setattr(mod, 'now_ms', lambda: 1000)
+    def save(cdp, profile, status, detail, prefix):
+        calls.append((cdp.timeout, prefix, detail))
+    monkeypatch.setattr(mod, 'save_session_diagnostic', save)
+    mod.save_early_diagnostic(cdp, tmp_path, lambda *a: calls.append(a), 'no-response', 2000)
+    assert calls == [('screenshot-skipped',)]
+    mod.save_early_diagnostic(cdp, tmp_path, lambda *a: calls.append(a), 'no-response', 4000)
+    assert calls[-1] == (0.5, '.ranker-early-', 'no-response')
+    assert cdp.timeout == 20

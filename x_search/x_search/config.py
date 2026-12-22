@@ -30,9 +30,12 @@ class CollectorConfig:
     scroll_batch_size: int = 10
     scroll_batch_pause_ms: int = 0
     verify_home_before_search: bool = False
+    early_response_timeout_ms: int = 30000
 
     def __post_init__(self):
         import math
+        if type(self.early_response_timeout_ms) is not int or not 1 <= self.early_response_timeout_ms <= 120000:
+            raise ValueError("early_response_timeout_ms must be 1..120000")
         if self.start_at_ms is not None and (type(self.start_at_ms) is not int or self.start_at_ms < 0):
             raise ValueError('start_at_ms は非負の UNIX ミリ秒を指定してください。')
         if self.early_at_ms is not None and (type(self.early_at_ms) is not int or self.early_at_ms < 0 or self.start_at_ms is None or self.early_at_ms >= self.start_at_ms):
