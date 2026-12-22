@@ -174,6 +174,72 @@ def page_target(profile, process, timeout):
     raise ChromeStartupError('startup-timeout')
 
 
+class EarlyNetworkDiagnostic:
+    """Observe request lifecycle without changing collection or access handling."""
+    def __init__(self):
+        self.started = time.monotonic()
+        self.requests = set()
+        self.responses = set()
+        self.finished = set()
+        self.failed = set()
+        self.other_graphql = set()
+        self.loader_mismatch = set()
+        self.failure = 'none'
+        self.first_request_ms = None
+        self.first_response_ms = None
+
+    def elapsed(self):
+        return max(0, round((time.monotonic() - self.started) * 1000))
+
+    def observe(self, method, p, endpoint, loader):
+        rid = p.get('requestId')
+        if not rid:
+            return
+        if method in ('Network.requestWillBeSent', 'Network.responseReceived'):
+            key = 'request' if method == 'Network.requestWillBeSent' else 'response'
+            url = urlsplit(p.get(key, {}).get('url', ''))
+            if url.hostname not in ('x.com', 'api.x.com') or p.get('type') == 'Preflight':
+                return
+            if loader is not None and p.get('loaderId') != loader:
+                if url.path.rsplit('/', 1)[-1] in (endpoint, 'SearchByRawQuery'):
+                    self.loader_mismatch.add(rid)
+                return
+            if url.path.rsplit('/', 1)[-1] not in (endpoint, 'SearchByRawQuery'):
+                if '/graphql/' in url.path:
+                    self.other_graphql.add(rid)
+                return
+            if key == 'request':
+                self.requests.add(rid)
+                if self.first_request_ms is None:
+                    self.first_request_ms = self.elapsed()
+            else:
+                self.responses.add(rid)
+                if self.first_response_ms is None:
+                    self.first_response_ms = self.elapsed()
+        elif rid in self.requests or rid in self.responses:
+            if method == 'Network.loadingFinished':
+                self.finished.add(rid)
+            elif method == 'Network.loadingFailed':
+                self.failed.add(rid)
+                # Do not export raw CDP error text, URL, headers or request IDs.
+                error = p.get('errorText')
+                known = {'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_RESET',
+                         'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_TIMED_OUT',
+                         'net::ERR_INTERNET_DISCONNECTED', 'net::ERR_NETWORK_CHANGED',
+                         'net::ERR_ABORTED', 'net::ERR_NAME_NOT_RESOLVED',
+                         'net::ERR_BLOCKED_BY_CLIENT'}
+                self.failure = ('blocked' if p.get('blockedReason') else
+                                error if error in known else 'other')
+
+    def summary(self):
+        return dict(requests=len(self.requests), responses=len(self.responses),
+                    finished=len(self.finished), failed=len(self.failed),
+                    otherGraphql=len(self.other_graphql),
+                    loaderMismatch=len(self.loader_mismatch), failure=self.failure,
+                    elapsedMs=self.elapsed(), firstRequestMs=self.first_request_ms,
+                    firstResponseMs=self.first_response_ms)
+
+
 class SearchEvents:
     def __init__(self, cdp, config, progress, status):
         self.cdp, self.config = cdp, config
@@ -187,9 +253,12 @@ class SearchEvents:
         self.main_frame = None
         self.loader = None
         self.first_only = False
+        self.diagnostic = None
 
     def handle(self, event):
         method, p = event.get('method'), event.get('params', {})
+        if self.diagnostic is not None:
+            self.diagnostic.observe(method, p, self.config.endpoint_keyword, self.loader)
         if method == 'Page.frameNavigated':
             frame = p.get('frame', {})
             if not frame.get('parentId'):
@@ -268,6 +337,8 @@ def session_state(cdp):
     result = cdp.call('Runtime.evaluate', {
         'expression': """({url: location.href, title: document.title,
             ready: document.readyState,
+            retryVisible: !!document.querySelector('[data-testid="retry"], [data-testid="error-detail"]'),
+            progressVisible: !!document.querySelector('[role="progressbar"]'),
             account: !!document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]'),
             homeLink: !!document.querySelector('a[href="/home"]'),
             notificationsLink: !!document.querySelector('a[href="/notifications"]'),
@@ -315,16 +386,17 @@ def confirm_session(cdp, events, status, timeout=5.0):
     raise SessionError('Session no longer confirmed', detail='browser-session-unconfirmed')
 
 
-def save_session_diagnostic(cdp, profile, status, detail):
+def save_session_diagnostic(cdp, profile, status, detail, prefix='.ranker-session-'):
     """Keep sensitive page contents on the VM, never in Actions output."""
     try:
-        directory = Path(tempfile.mkdtemp(prefix='.ranker-session-', dir=profile))
+        directory = Path(tempfile.mkdtemp(prefix=prefix, dir=profile))
         state = session_state(cdp)
         u = urlsplit(state.get('url', ''))
         # Never persist URL credentials, query strings or fragments.
         metadata = {'url': u.scheme + '://' + (u.hostname or '') + u.path,
                     'title': state.get('title'), 'ready': state.get('ready'),
                     'account': state.get('account'), 'detail': detail,
+                    'retryVisible': state.get('retryVisible'), 'progressVisible': state.get('progressVisible'),
                     **{key: state.get(key) for key in ('homeLink', 'notificationsLink', 'userCookie', 'csrfCookie')}}
         (directory / 'page.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
         image = cdp.call('Page.captureScreenshot', {'format': 'png'})
@@ -336,6 +408,20 @@ def save_session_diagnostic(cdp, profile, status, detail):
     except Exception:
         # Diagnostic failure must never replace the original session failure.
         status('screenshot-skipped')
+
+
+def save_early_diagnostic(cdp, profile, status, detail, deadline_ms):
+    # Two CDP calls (state and screenshot), each bounded to 500 ms.
+    # Do not start capture when close to the final-search safety margin.
+    if deadline_ms - now_ms() < 2000:
+        status('screenshot-skipped')
+        return
+    original = cdp.timeout
+    try:
+        cdp.timeout = min(original, 0.5)
+        save_session_diagnostic(cdp, profile, status, detail, prefix='.ranker-early-')
+    finally:
+        cdp.timeout = original
 
 
 def wait_until(events, at_ms):
@@ -411,6 +497,8 @@ def click_point(cdp, x, y):
 
 def start_search(cdp, events, config, status, code):
     events.searching = True
+    if code == 'early-page-open':
+        events.diagnostic = EarlyNetworkDiagnostic()
     status(code, startedAtMs=now_ms())
     events.loader = navigate(cdp, 'https://x.com/search?q='+quote(config.query)+'&src=typed_query&f=live')
     if not events.loader:
@@ -469,7 +557,7 @@ def scroll_search(cdp, events, config, status, deadline=None):
     return guard
 
 
-def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
+def run_search(cdp, config, on_progress=None, on_status=None, on_early=None, profile=None):
     status = on_status or (lambda *a, **kw: None)
     for domain in ('Page', 'Network', 'Runtime'):
         cdp.call(domain + '.enable')
@@ -501,7 +589,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
                 start_search(cdp, events, config, status, 'early-page-open')
                 # Stop early pagination before the scheduled final navigation.
                 deadline = time.monotonic()+max(0,(config.start_at_ms-now_ms()-1000)/1000)
-                end = min(time.monotonic()+config.response_timeout_ms/1000, deadline)
+                end = min(time.monotonic()+config.early_response_timeout_ms/1000, deadline)
                 while not events.pages and time.monotonic()<end:
                     events.pump(min(0.25,max(0,end-time.monotonic())))
                 if not events.pages:
@@ -519,6 +607,11 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None):
             events.pending.clear()
             if reason:
                 status('early-partial' if events.pages else 'early-skipped', detail=reason)
+                diagnostic = getattr(events, 'diagnostic', None)
+                if diagnostic is not None:
+                    status('early-network-diagnostic', **diagnostic.summary())
+                if profile is not None:
+                    save_early_diagnostic(cdp, profile, status, reason, early_deadline_ms)
             if events.pages and on_early:
                 on_early(list(events.rows.values()), events.pages)
     # Even if startup missed the early slot, never start final search before its scheduled time.
@@ -625,7 +718,7 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
     try:
         # Startup retries end before the first X navigation. Never retry account or search failures.
-        rows = run_search(cdp, config, on_progress, status, on_early)
+        rows = run_search(cdp, config, on_progress, status, on_early, profile=profile)
         time.sleep(3)
         return rows
     except SessionError as exc:

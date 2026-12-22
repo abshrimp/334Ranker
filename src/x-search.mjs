@@ -24,6 +24,14 @@ export function searchStatus(event){
   if(!number(event.nowMs)||event.nowMs>8640000000000000||!['ntp','system'].includes(event.clockSource)||!Number.isFinite(event.offsetMs)||(event.clockSource==='system'?event.uncertaintyMs!==null:!Number.isFinite(event.uncertaintyMs)||event.uncertaintyMs<0)||typeof event.ntpSynchronized!=='boolean')throw Error('Invalid clock status');
   return {message:labels[code]+' | '+event.clockSource+' | correction '+event.offsetMs+' ms | uncertainty '+(event.uncertaintyMs===null?'unmeasured':event.uncertaintyMs+' ms'),code,nowMs:event.nowMs,clockSource:event.clockSource,offsetMs:event.offsetMs,uncertaintyMs:event.uncertaintyMs,ntpSynchronized:event.ntpSynchronized};
  }
+ if(code==='early-network-diagnostic'){
+  const counts=['requests','responses','finished','failed','otherGraphql','loaderMismatch','elapsedMs'];
+  const times=['firstRequestMs','firstResponseMs'];
+  const failures=['none','blocked','other','net::ERR_TIMED_OUT','net::ERR_CONNECTION_RESET','net::ERR_CONNECTION_CLOSED','net::ERR_CONNECTION_TIMED_OUT','net::ERR_INTERNET_DISCONNECTED','net::ERR_NETWORK_CHANGED','net::ERR_ABORTED','net::ERR_NAME_NOT_RESOLVED','net::ERR_BLOCKED_BY_CLIENT'];
+  if(!counts.every(k=>number(event[k]))||!times.every(k=>event[k]===null||number(event[k]))||!failures.includes(event.failure))throw Error('Invalid early network diagnostic');
+  const elapsed=k=>event[k]===null?'none':event[k]+' ms';
+  return {message:'Early network | requests: '+event.requests+' | responses: '+event.responses+' | finished: '+event.finished+' | failed: '+event.failed+' | other GraphQL: '+event.otherGraphql+' | loader mismatch: '+event.loaderMismatch+' | failure: '+event.failure+' | first request: '+elapsed('firstRequestMs')+' | first response: '+elapsed('firstResponseMs')+' | elapsed: '+event.elapsedMs+' ms',code};
+ }
  if(code==='http-response'){
   if(!['navigation','search-timeline'].includes(event.source)||!number(event.httpStatus)||event.httpStatus<100||event.httpStatus>599)throw Error('Invalid HTTP response status');
   return {message:(event.source==='navigation'?'Page navigation':'SearchTimeline')+' HTTP '+event.httpStatus,code};

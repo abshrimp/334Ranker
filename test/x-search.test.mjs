@@ -181,3 +181,12 @@ test('optional request pacing reaches both backends; home verification is local 
   }
  }
 });
+
+test('early network diagnostic accepts only counters and allowlisted errors',()=>{
+ const event={code:'early-network-diagnostic',requests:1,responses:0,finished:0,failed:1,otherGraphql:2,loaderMismatch:0,failure:'net::ERR_CONNECTION_RESET',elapsedMs:30000,firstRequestMs:12,firstResponseMs:null,url:'private'};
+ const result=searchStatus(event);
+ assert.match(result.message,/requests: 1 .*failed: 1 .*first response: none/);
+ assert.ok(!result.message.includes('private'));
+ assert.throws(()=>searchStatus({...event,failure:'secret'}),/Invalid early network diagnostic/);
+ assert.throws(()=>searchStatus({...event,requests:-1}),/Invalid early network diagnostic/);
+});
