@@ -177,16 +177,6 @@ test('recovery stops after completing the qualifying second, counting distinct u
  assert.equal(recovery.result.rows.length,32);
 });
 
-test('newest-first mode scans seconds from 59 down and stops at 30 users',async()=>{
- const seconds=[];
- const result=await supplementOfficial({ranking:[]},target,cutoff,{keyword:'334',officialRecoveryOrder:'newest-first'},{fullWindow:true,token:'dummy',fetcher:async url=>{
-  const second=(Date.parse(url.searchParams.get('start_time'))-target)/1000;seconds.push(second);
-  const data=Array.from({length:15},(_,i)=>({id:id(second*1000+i),author_id:String((59-second)*15+i+1),text:'334'}));
-  return {ok:true,json:async()=>({data,meta:{result_count:data.length}})};
- }});
- assert.deepEqual(seconds,[59,58]);assert.equal(result.participants,30);assert.equal(result.limitReached,true);assert.equal(result.exhausted,false);
-});
-
 test('recovery fails closed on an unfinished qualifying second',async()=>{
  let calls=0;
  const result=await supplementOfficial({ranking:[]},target,cutoff,{keyword:'334',readAttempts:1},{fullWindow:true,token:'dummy',fetcher:async()=>{
@@ -232,4 +222,16 @@ test('skipped early snapshot can supplement using final ranking exclusions for o
  assert.equal(result.metadata.state,'completed');
  assert.equal(result.rows.length,1);
  assert.equal(result.rows[0].userId,'654');
+});
+
+test('38 users in second zero use only two pages and do not query second one',async()=>{
+ const calls=[];
+ const result=await supplementOfficial({ranking:[]},target,cutoff,{keyword:'334'},{fullWindow:true,token:'dummy',fetcher:async url=>{
+  assert.equal(Date.parse(url.searchParams.get('start_time')),target);
+  const cursor=url.searchParams.get('next_token');calls.push(cursor);
+  const start=cursor?30:0,count=cursor?8:30;
+  const data=Array.from({length:count},(_,i)=>({id:id(start+i),author_id:String(start+i+1),text:'334'}));
+  return {ok:true,json:async()=>({data,meta:{result_count:data.length,...(!cursor?{next_token:'p2'}:{})}})};
+ }});
+ assert.deepEqual(calls,[null,'p2']);assert.equal(result.participants,38);assert.equal(result.completedSeconds,1);assert.equal(result.limitReached,true);
 });

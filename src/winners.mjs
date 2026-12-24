@@ -1,12 +1,13 @@
 import {claim} from './delivery.mjs';
 import {publicationReason} from './publish.mjs';
 import {saveReport} from './report.mjs';
+import {rankingReady} from './live-ranking.mjs';
 import {publicationText,publicationDateAllowed} from './run-mode.mjs';
 import {localDay} from './timezone.mjs';
 
 const blocked=status=>[401,403,429].includes(status);
 export async function publishWinners(c,report,publisher,{claimFn=claim,today=localDay(Date.now(),c.timezone),save=saveReport}={}){
- if(!c.publish||!publicationDateAllowed(c,report,today)||report.paginationExhausted!==true||!report.ranking.some(r=>r.rank===1))return true;
+ if(!c.publish||!publicationDateAllowed(c,report,today)||!rankingReady(report)||!report.ranking.some(r=>r.rank===1))return true;
  report.publication??={winner:'disabled',top:'disabled'};
  if(report.publication.winner!==undefined&&report.publication.winner!=='disabled')return true;
  // Every ranked first-place post is eligible, regardless of collection source.

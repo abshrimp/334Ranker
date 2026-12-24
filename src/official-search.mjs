@@ -141,15 +141,12 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
 async function searchRecoveryWindows(target,cutoff,c,{token,fetcher,wait,log}){
  if(!token)throw Error('Missing X_BEARER_TOKEN for official recovery');
  const first=Math.floor(target/1000)*1000,last=Math.floor(cutoff/1000)*1000;
- const order=c.officialRecoveryOrder??'oldest-first';
- if(!['oldest-first','newest-first'].includes(order))throw Error('Invalid official recovery order');
- const step=order==='oldest-first'?1000:-1000;
- const start=step>0?first:last,finish=step>0?last:first;
+ const order='oldest-first';
  const rows=new Map(),users=new Set();
  const limit=c.officialFallbackMaxPages??100;
  let pages=0,received=0,requests=0,completedSeconds=0,lastWindow=null;
  const summary=()=>({rows:[...rows.values()],pages,received,requests,excluded:0,omitted:0,queryLength:size(buildExclusionQuery(c.keyword,[]).query),boundary:cutoff-target,order,completedSeconds,participants:users.size,lastWindow});
- for(let second=start;step>0?second<=finish:second>=finish;second+=step){
+ for(let second=first;second<=last;second+=1000){
   if(pages>=limit)return {...summary(),exhausted:false,reason:'Official recovery page limit reached before completion'};
   const label=new Date(second).toISOString();
   log('Window '+label+' | participants so far: '+users.size+'/'+RECOVERY_USER_LIMIT);
@@ -158,7 +155,7 @@ async function searchRecoveryWindows(target,cutoff,c,{token,fetcher,wait,log}){
   for(const row of result.rows){rows.set(row.id,row);users.add(row.userId);}
   if(!result.exhausted)return {...summary(),exhausted:false,reason:result.reason};
   completedSeconds++;lastWindow=label;
-  if(second===finish)break;
+  if(second===last)break;
   if(users.size>=RECOVERY_USER_LIMIT){
    log('Participant limit reached | '+users.size+' users | completed seconds: '+completedSeconds);
    return {...summary(),exhausted:false,limitReached:true,reason:'participant-limit-reached'};

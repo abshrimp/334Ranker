@@ -10,7 +10,7 @@ for(const f of reports){
   const r=JSON.parse(await fs.readFile('results/'+f,'utf8'));
   console.log('### '+clean(r.day)+'\n');
   console.log('| Metric | Value |\n| --- | --- |');
-  const metrics={'Mode':r.mode||'live','Search':r.paginationExhausted?'finished':r.stopReason||'incomplete','Search responses':r.pages,'Official supplement pages':r.metadata?.official?.pages??0,'Official recovery pages':r.metadata?.officialFallback?.pages??0,'Ranking status':r.rankingStatus??'unknown','Valid posts':r.validPosts,'Participants':r.participants,'Winners':Array.isArray(r.ranking)?r.ranking.filter(row=>row.rank===1).length:undefined};
+  const metrics={'Mode':r.mode||'live','Search':r.paginationExhausted?'finished':r.stopReason||'incomplete','Search responses':r.pages,'Official supplement pages':r.metadata?.official?.pages??0,'Official recovery pages':r.metadata?.officialFallback?.pages??0,'Ranking status':r.rankingStatus??'unknown','Ranking coverage':r.rankingCoverage??'unknown','Valid posts':r.validPosts,'Participants':r.participants,'Winners':Array.isArray(r.ranking)?r.ranking.filter(row=>row.rank===1).length:undefined};
   for(const [k,v] of Object.entries(metrics))console.log('| '+k+' | '+clean(v??'unknown')+' |');
   if(r.searchDiagnostic)console.log('\nSearch diagnostic: '+clean(r.searchDiagnostic.kind??'unknown')+(r.searchDiagnostic.httpStatus?' (HTTP '+clean(r.searchDiagnostic.httpStatus)+')':'')+'\n');
   console.log('\n| Stage | State |\n| --- | --- |');
