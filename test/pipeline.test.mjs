@@ -78,3 +78,32 @@ test('winner failure records the stage and sanitized reason while image delivery
  const saved=JSON.parse(await fs.readFile(path.join(c.output,day+'.json'),'utf8'));
  assert.equal(res.failed,true);assert.equal(saved.publication.winner.items[0].stage,'create-post');assert.equal(saved.publication.winner.items[0].reason,'Quote rejected: [redacted]');assert.equal(saved.publication.top.id,'99');
 }));
+
+test('participant-limited recovery publishes winners and top without claiming full minute exhaustion',()=>withDir(async c=>{
+ const report=sample();report.mode='live';report.paginationExhausted=false;report.rankingStatus='final';
+ report.rankingCoverage='participant-limit';report.stopReason='participant-limit-reached';
+ report.metadata={officialFallback:{state:'limited',limitReached:true,order:'oldest-first',completedSeconds:1,participants:30}};
+ report.ranking=Array.from({length:30},(_,i)=>({rank:i+1,id:String(i+1),userId:String(i+1),elapsedMs:i}));
+ report.publication.winner='disabled';
+ const calls=[];
+ assert.equal(canPublishTop(c,report,day),true);
+ const res=await finalize(report,c,{today:day,publishWinnerPosts:true,claimFn:async()=>true,
+  publisher:{quote:async()=>{calls.push('winner');return '100'},upload:async()=> 'media',post:async()=>{calls.push('top');return '101'}},
+  renderFn:async()=>({data:Buffer.from('sample'),png:'test'}),deliverFn:async(_,r)=>{assert.equal(r.paginationExhausted,false);assert.equal(r.rankingStatus,'final');assert.equal(r.publication.top.id,'101');}
+ });
+ assert.equal(res.failed,false);assert.deepEqual(calls,['winner','top']);
+ const {rankingModel}=await import('../src/render.mjs');
+ assert.ok(!(await rankingModel(report,c,{avatars:false})).title.startsWith('Provisional'));
+}));
+
+test('a failed or unverified recovery never receives the participant-limit publication exception',()=>withDir(async c=>{
+ const report=sample();report.paginationExhausted=false;report.rankingStatus='final';report.rankingCoverage='participant-limit';report.stopReason='participant-limit-reached';
+ report.ranking=Array.from({length:30},(_,i)=>({rank:i+1,id:String(i+1),userId:String(i+1),elapsedMs:i}));
+ const good={state:'limited',limitReached:true,order:'oldest-first',completedSeconds:1,participants:30};
+ for(const patch of [{state:'partial'},{limitReached:false},{order:'newest-first'},{completedSeconds:0},{participants:29}]){
+  report.metadata={officialFallback:{...good,...patch}};
+  assert.equal(canPublishTop(c,report,day),false);
+ }
+ report.metadata={officialFallback:good};report.stopReason='collection-failed';
+ assert.equal(canPublishTop(c,report,day),false);
+}));

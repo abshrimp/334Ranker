@@ -172,7 +172,8 @@ PAT は対象リポジトリに限定し、Actions の読み書き権限を付�
 | `X_SEARCH_SCROLL_BATCH_PAUSE_MS` | 0 | バッチ間の追加休止（ms、0〜60000、0で無効） |
 | `X_SEARCH_VERIFY_HOME_BEFORE_SEARCH` | false | 予定時刻のないローカル検索でも事前ログイン確認（CDPは従来から確認） |
 | `X_OFFICIAL_SEARCH_ENABLED` | false | 公式API補完（SSH/CDP、任意・有料） |
-| `X_OFFICIAL_SEARCH_MAX_PAGES` | 3 | 公式APIのページ上限（1〜100） |
+| `X_OFFICIAL_SEARCH_MAX_PAGES` | 3 | 最初の1秒の公式API補完ページ上限（1〜100） |
+| `X_OFFICIAL_FALLBACK_MAX_PAGES` | 100 | 障害復旧全体のページ上限（1〜1000） |
 | `TOP_N` | 30 | 画像掲載順位 |
 | `SPECIAL_RESULT_MS` | 334 | 特別掲載の記録（ms） |
 | `SPECIAL_RANK` | 334 | 特別掲載順位 |
@@ -199,7 +200,8 @@ GitHub-hosted runner のディスクはジョブ間で保持されないため�
 - 取得済み参加者は短い識別子（同長ならユーザーID）を優先し、512文字以内で除外。収まらない分も取得後に除外します。
 - 30件/ページで終端または設定上限まで取得し、一時的な通信障害・タイムアウト・HTTP 500 / 502 / 503 / 504 のみ `READ_ATTEMPTS` の範囲で再試行します（追加課金の可能性あり）。
 - 正常取得済みのページは保持し、最終検索結果と統合します。公式APIの失敗だけでは公開を停止しません。
-- 不足するプロフィールは FxTwitter で補完します。失敗時も利用可能な情報で集計します。
+- ブラウザ本検索が未完了なら、公式APIで00秒から59秒へ1秒ごとに検索します。各秒のページネーション終了後、重複を除いた30ユーザーに達したら停止し（最後の秒は全件保持）、ランキングを確定して勝者・画像を公開します。打ち切り時は `rankingStatus=final`、`rankingCoverage=participant-limit`、`paginationExhausted=false` として保存します。参加者数は取得範囲内の人数であり、未検索の秒の投稿・同一ユーザーの再投稿は反映されません。通信障害やページ上限で途中終了した場合は公開しません。
+- 不足するプロフィールは統合後に一度だけ FxTwitter で補完します。失敗時も利用可能な情報で集計します。
 
 </details>
 

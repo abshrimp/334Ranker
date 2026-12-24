@@ -136,18 +136,58 @@ test('official access, quota and invalid-request responses are not retried',asyn
  }
 });
 
-test('full-window recovery uses entire minute and does not exclude known users',async()=>{
+test('full-window recovery uses one-second windows and does not exclude known users',async()=>{
  const primary={rows:[{id:id(100),userId:'123'}],pages:1,exhausted:false};
+ const windows=[];
  const recovery=await recoverOfficial(primary,target,cutoff,{keyword:'334'},{run:async(report,at,end,c,options)=>{
   assert.equal(options.fullWindow,true);assert.deepEqual(report.ranking,[]);
   return supplementOfficial(report,at,end,c,{...options,token:'dummy',fetcher:async url=>{
-   assert.equal(url.searchParams.get('start_time'),'2026-12-08T18:34:00Z');
-   assert.equal(url.searchParams.get('end_time'),'2026-12-08T18:35:00Z');
-   return {ok:true,json:async()=>({data:[{id:id(59000),author_id:'123',text:'334'}],meta:{result_count:1}})};
+   const start=Date.parse(url.searchParams.get('start_time'));
+   const end=Date.parse(url.searchParams.get('end_time'));
+   windows.push(start);assert.equal(end-start,1000);
+   assert.equal(url.searchParams.get('query'),'"334" -is:retweet');
+   const data=start===target+59000?[{id:id(59000),author_id:'123',text:'334'}]:[];
+   return {ok:true,json:async()=>({data,meta:{result_count:data.length}})};
   }});
  }});
+ assert.equal(windows.length,60);
+ assert.equal(windows[0],target);assert.equal(windows.at(-1),target+59000);
  assert.equal(recovery.result.exhausted,true);assert.equal(recovery.result.rows.length,2);
+ assert.equal(recovery.metadata.completedSeconds,60);
 });
+
+test('recovery stops after completing the qualifying second, counting distinct users',async()=>{
+ const calls=[];
+ const recovery=await recoverOfficial({rows:[],pages:0,exhausted:false},target,cutoff,{keyword:'334'},{run:(report,at,end,c,options)=>supplementOfficial(report,at,end,c,{...options,token:'dummy',fetcher:async url=>{
+  const second=(Date.parse(url.searchParams.get('start_time'))-target)/1000;
+  const cursor=url.searchParams.get('next_token');calls.push([second,cursor]);
+  let data,next;
+  if(second===0)data=Array.from({length:29},(_,i)=>({id:id(i),author_id:String(i+1),text:'334'}));
+  else if(!cursor){data=[{id:id(1001),author_id:'1',text:'334'},{id:id(1002),author_id:'30',text:'334'},{id:id(999),author_id:'50',text:'334'}];next='more';}
+  else data=[{id:id(1003),author_id:'31',text:'334'},{id:id(2000),author_id:'51',text:'334'}];
+  return {ok:true,json:async()=>({data,meta:{result_count:data.length,...(next?{next_token:next}:{})}})};
+ }})});
+ assert.deepEqual(calls,[[0,null],[1,null],[1,'more']]);
+ assert.equal(recovery.result.exhausted,false);
+ assert.equal(recovery.result.limitReached,true);
+ assert.equal(recovery.result.reason,'participant-limit-reached');
+ assert.equal(recovery.metadata.state,'limited');
+ assert.equal(recovery.metadata.participants,31);
+ assert.equal(recovery.metadata.completedSeconds,2);
+ assert.equal(recovery.result.rows.length,32);
+});
+
+test('recovery fails closed on an unfinished qualifying second',async()=>{
+ let calls=0;
+ const result=await supplementOfficial({ranking:[]},target,cutoff,{keyword:'334',readAttempts:1},{fullWindow:true,token:'dummy',fetcher:async()=>{
+  if(++calls===2)return {ok:false,status:429};
+  const data=Array.from({length:30},(_,i)=>({id:id(i),author_id:String(i+1),text:'334'}));
+  return {ok:true,json:async()=>({data,meta:{result_count:data.length,next_token:'next'}})};
+ }});
+ assert.equal(calls,2);assert.equal(result.participants,30);
+ assert.equal(result.completedSeconds,0);assert.equal(result.exhausted,false);assert.notEqual(result.limitReached,true);
+});
+
 test('partial official recovery cannot finalize ranking',async()=>{
  const primary={rows:[],pages:1,exhausted:false};
  const recovery=await recoverOfficial(primary,target,cutoff,{},{run:async()=>({rows:[],pages:1,exhausted:false,reason:'page cap'})});
@@ -182,4 +222,16 @@ test('skipped early snapshot can supplement using final ranking exclusions for o
  assert.equal(result.metadata.state,'completed');
  assert.equal(result.rows.length,1);
  assert.equal(result.rows[0].userId,'654');
+});
+
+test('38 users in second zero use only two pages and do not query second one',async()=>{
+ const calls=[];
+ const result=await supplementOfficial({ranking:[]},target,cutoff,{keyword:'334'},{fullWindow:true,token:'dummy',fetcher:async url=>{
+  assert.equal(Date.parse(url.searchParams.get('start_time')),target);
+  const cursor=url.searchParams.get('next_token');calls.push(cursor);
+  const start=cursor?30:0,count=cursor?8:30;
+  const data=Array.from({length:count},(_,i)=>({id:id(start+i),author_id:String(start+i+1),text:'334'}));
+  return {ok:true,json:async()=>({data,meta:{result_count:data.length,...(!cursor?{next_token:'p2'}:{})}})};
+ }});
+ assert.deepEqual(calls,[null,'p2']);assert.equal(result.participants,38);assert.equal(result.completedSeconds,1);assert.equal(result.limitReached,true);
 });

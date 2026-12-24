@@ -39,3 +39,9 @@ test('early-only winner is quoted after successful final search',async()=>{
  const ok=await publishWinners({publish:true,timezone:'Asia/Tokyo',winnerText:'Winner'},report,{quote:async(text,id)=>{quotes.push(id);return '3';}},{today:report.day,save:async()=>{},claimFn:async()=>true});
  assert.equal(ok,true);assert.deepEqual(quotes,['1']);assert.equal(report.publication.winner.state,'posted');
 });
+
+test('recovery preserves existing profile fields for the same post and user',()=>{
+ const previous={id:'1',userId:'2',username:'known',displayName:'Known',avatar:'https://pbs.twimg.com/profile_images/123/photo.png'};
+ const official={id:'1',userId:'2',username:null,displayName:null,avatar:null,source:'official'};
+ assert.deepEqual(mergeSearchRows([previous],[official]),[{...official,username:previous.username,displayName:previous.displayName,avatar:previous.avatar,earlyOnly:false}]);
+});

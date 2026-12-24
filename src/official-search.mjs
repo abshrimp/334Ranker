@@ -9,6 +9,7 @@ export const QUERY_LIMIT=512;
 export const PAGE_SIZE=30;
 export const PAGE_LIMIT=3;
 export const INDEX_DELAY_MS=10000;
+export const RECOVERY_USER_LIMIT=30;
 
 // Prefer the stable user ID on ties; all-digit handles are ambiguous.
 export function exclusionIdentifier(row){
@@ -48,22 +49,23 @@ export function buildExclusionQuery(keyword,ranking){
  return {query,excluded,knownIds:new Set(unique.keys()),omitted:unique.size-excluded.length};
 }
 
-export function officialPlan(report,target,cutoff,c,{fullWindow=false}={}){
- const start=Math.floor(target/1000)*1000;
+export function officialPlan(report,target,cutoff,c,{fullWindow=false,windowStart=null}={}){
+ const start=windowStart??Math.floor(target/1000)*1000;
  const end=fullWindow?Math.floor(cutoff/1000)*1000+1000:start+1000;
  const boundary=Math.min(cutoff,end-1)-target;
  return {...buildExclusionQuery(c.keyword,report.ranking),
   startTime:new Date(start).toISOString().replace('.000Z','Z'),
-  endTime:new Date(end).toISOString().replace('.000Z','Z'),boundary};
+  endTime:new Date(end).toISOString().replace('.000Z','Z'),boundary,lowerBoundary:Math.max(0,start-target)};
 }
 
 // Public posts only. Retry transient read failures, never access restrictions.
-export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch,wait,log=()=>{},fullWindow=false}={}){
+export async function supplementOfficial(report,target,cutoff,c,{token=process.env.X_BEARER_TOKEN,fetcher=fetch,wait,log=()=>{},fullWindow=false,windowStart=null,pageLimit=null}={}){
+ if(fullWindow)return searchRecoveryWindows(target,cutoff,c,{token,fetcher,wait,log});
  if(!token)throw Error('Missing X_BEARER_TOKEN for official supplement');
- const plan=officialPlan(report,target,cutoff,c,{fullWindow});
+ const plan=officialPlan(report,target,cutoff,c,{windowStart});
  const rows=new Map(),tokens=new Set();
  let next=null,pages=0,received=0,requests=0;
- const attempts=c.readAttempts??3,limit=fullWindow?(c.officialFallbackMaxPages??100):(c.officialMaxPages??PAGE_LIMIT);
+ const attempts=c.readAttempts??3,limit=pageLimit??(c.officialMaxPages??PAGE_LIMIT);
  log(`Plan: ${plan.startTime} – ${plan.endTime} | known users: ${plan.knownIds.size} | excluded: ${plan.excluded.length} | unlisted: ${plan.omitted} | query length: ${size(plan.query)} | page cap: ${limit} | attempts/page: ${attempts}`);
  const summary=()=>({rows:[...rows.values()],pages,received,requests,excluded:plan.excluded.length,omitted:plan.omitted,queryLength:size(plan.query),boundary:plan.boundary});
  try{
@@ -109,7 +111,7 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
    if(plan.knownIds.has(post.author_id))continue;
    const elapsed=snowflake(post.id)-target;
    const text=post.note_tweet?.text??post.text;
-   if(text!==c.keyword||elapsed<0||elapsed>plan.boundary)continue;
+   if(text!==c.keyword||elapsed<plan.lowerBoundary||elapsed>plan.boundary)continue;
    pageRows.push({id:post.id,userId:post.author_id,text,retweet:false,username:null,displayName:null,avatar:null,source:'official'});
   }
   for(const row of pageRows)rows.set(row.id,row);
@@ -131,6 +133,37 @@ export async function supplementOfficial(report,target,cutoff,c,{token=process.e
  }
 }
 
+
+
+// Reverse the API's normal recency order: process the oldest second first.
+// Complete each second (including all its pages) before checking the unique-user cap.
+// A capped scan is NOT an exhausted one-minute search.
+async function searchRecoveryWindows(target,cutoff,c,{token,fetcher,wait,log}){
+ if(!token)throw Error('Missing X_BEARER_TOKEN for official recovery');
+ const first=Math.floor(target/1000)*1000,last=Math.floor(cutoff/1000)*1000;
+ const order='oldest-first';
+ const rows=new Map(),users=new Set();
+ const limit=c.officialFallbackMaxPages??100;
+ let pages=0,received=0,requests=0,completedSeconds=0,lastWindow=null;
+ const summary=()=>({rows:[...rows.values()],pages,received,requests,excluded:0,omitted:0,queryLength:size(buildExclusionQuery(c.keyword,[]).query),boundary:cutoff-target,order,completedSeconds,participants:users.size,lastWindow});
+ for(let second=first;second<=last;second+=1000){
+  if(pages>=limit)return {...summary(),exhausted:false,reason:'Official recovery page limit reached before completion'};
+  const label=new Date(second).toISOString();
+  log('Window '+label+' | participants so far: '+users.size+'/'+RECOVERY_USER_LIMIT);
+  const result=await supplementOfficial({ranking:[]},target,cutoff,c,{token,fetcher,wait,log,windowStart:second,pageLimit:limit-pages});
+  pages+=result.pages;received+=result.received;requests+=result.requests;
+  for(const row of result.rows){rows.set(row.id,row);users.add(row.userId);}
+  if(!result.exhausted)return {...summary(),exhausted:false,reason:result.reason};
+  completedSeconds++;lastWindow=label;
+  if(second===last)break;
+  if(users.size>=RECOVERY_USER_LIMIT){
+   log('Participant limit reached | '+users.size+' users | completed seconds: '+completedSeconds);
+   return {...summary(),exhausted:false,limitReached:true,reason:'participant-limit-reached'};
+  }
+ }
+ log('Completed all seconds | '+users.size+' users | pages: '+pages+' | requests: '+requests);
+ return {...summary(),exhausted:true};
+}
 
 // Launch only after the early snapshot, without blocking the final browser schedule.
 // Allow time for the recent search index to settle and for the end_time to be in the past.
@@ -160,7 +193,7 @@ export async function recoverOfficial(primary,target,cutoff,c,{run=supplementOff
  try{
   await wait(Math.floor(cutoff/1000)*1000+1000+INDEX_DELAY_MS);
   const {rows,exhausted,...summary}=await run({ranking:[]},target,cutoff,c,{fullWindow:true,log});
-  return {result:{...primary,rows:mergeSearchRows(primary.rows,rows),exhausted,reason:exhausted?null:summary.reason??'official-fallback-incomplete',pages:primary.pages+summary.pages},metadata:{state:exhausted?'completed':summary.pages>0?'partial':'failed',...summary}};
+  return {result:{...primary,rows:mergeSearchRows(primary.rows,rows),exhausted,limitReached:summary.limitReached===true,reason:exhausted?null:summary.reason??'official-fallback-incomplete',pages:primary.pages+summary.pages},metadata:{state:exhausted?'completed':summary.limitReached?'limited':summary.pages>0?'partial':'failed',...summary}};
  }catch(e){return {result:primary,metadata:{state:'failed',reason:e instanceof Error?e.message:'Official fallback failed'}};}
 }
 export async function warnOfficialFallback(day,{url=process.env.DISCORD_WEBHOOK_URL,fetcher=fetch}={}){

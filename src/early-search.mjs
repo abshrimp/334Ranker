@@ -15,6 +15,13 @@ export function browserPreparationAt(c,{target,scheduled,replay},backend,random=
 export function mergeSearchRows(early,final){
  const rows=new Map();
  for(const row of early)rows.set(row.id,{...row,earlyOnly:true});
- for(const row of final)rows.set(row.id,{...row,earlyOnly:row.earlyOnly===true});
+ for(const row of final){
+  const previous=rows.get(row.id);
+  const merged={...row,earlyOnly:row.earlyOnly===true};
+  if(previous&&previous.userId===row.userId){
+   for(const key of ['username','displayName','avatar'])if(merged[key]==null&&previous[key]!=null)merged[key]=previous[key];
+  }
+  rows.set(row.id,merged);
+ }
  return [...rows.values()];
 }

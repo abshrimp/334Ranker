@@ -1,5 +1,6 @@
 import {snowflake,latestPerUser} from './collector.mjs';
 import {searchStartSeconds} from './settings.mjs';
+import {RECOVERY_USER_LIMIT} from './official-search.mjs';
 export function rankLive(day,rows,target,cutoff,c){
  const searchStart=searchStartSeconds(target)*1000;
  const posts=new Map(),flying=new Map();for(const r of rows){if(r.text!==c.keyword||r.retweet||!/^\d+$/.test(r.userId??''))continue;let t;try{t=snowflake(r.id)}catch{continue}
@@ -19,3 +20,14 @@ export function compactReport(report){
  return {...report,ranking:report.ranking.map(compact),...(Array.isArray(report.flyingPosts)?{flyingPosts:report.flyingPosts.map(compact)}:{})};
 }
 export function csvFor(report){const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return ['rank,user_id,username,post_id,elapsed_ms',...report.ranking.map(r=>[r.rank,r.userId,r.username,r.id,r.elapsedMs].map(cell).join(','))].join('\n')+'\n';}
+
+// A successfully completed early-to-late participant-limited recovery is publishable,
+// even though its full-minute pagination is not exhausted. Genuine failures are not.
+export function rankingReady(report){
+ if(report.paginationExhausted===true)return true;
+ const recovery=report.metadata?.officialFallback;
+ return report.rankingStatus==='final'&&report.rankingCoverage==='participant-limit'&&Array.isArray(report.ranking)&&report.ranking.length>=RECOVERY_USER_LIMIT&&report.stopReason==='participant-limit-reached'&&
+  recovery?.state==='limited'&&recovery.limitReached===true&&recovery.order==='oldest-first'&&
+  Number.isSafeInteger(recovery.completedSeconds)&&recovery.completedSeconds>0&&
+  Number.isSafeInteger(recovery.participants)&&recovery.participants>=RECOVERY_USER_LIMIT;
+}

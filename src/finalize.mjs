@@ -5,7 +5,7 @@ import {Publisher,publicationReason} from './publish.mjs';
 import {deliver} from './delivery.mjs';
 import {saveReport,publishOnce,canPublishTop} from './report.mjs';
 import {retry} from './retry.mjs';
-import {csvFor} from './live-ranking.mjs';
+import {csvFor,rankingReady} from './live-ranking.mjs';
 import {isolateTest,publicationText,publicationDateAllowed} from './run-mode.mjs';
 
 export async function finalize(report,c,{publisher=null,publishWinnerPosts=false,renderFn=render,deliverFn=deliver,claimFn,makePublisher=async()=>new Publisher(c),today=localDay(Date.now(),c.timezone),wait}={}) {
@@ -14,7 +14,7 @@ export async function finalize(report,c,{publisher=null,publishWinnerPosts=false
   let png,failed=false; report.publication??={winner:'disabled',top:'disabled'};
   // Start winner publication before rendering; join before the image mutation and final snapshot.
   console.log('[finalize] Preparing ranking image and eligible winner posts');
-  const winnerTask=publishWinnerPosts&&c.publish&&report.paginationExhausted===true&&report.ranking.some(r=>r.rank===1)&&publicationDateAllowed(c,report,today)
+  const winnerTask=publishWinnerPosts&&c.publish&&rankingReady(report)&&report.ranking.some(r=>r.rank===1)&&publicationDateAllowed(c,report,today)
     ? (async()=>{
        try{publisher=publisher??await makePublisher();return await publishWinners(c,report,publisher,{claimFn,today});}
        catch(e){report.publication.winner={...((typeof report.publication.winner==='object'&&report.publication.winner)||{}),state:'review_required',stage:e.stage??'winner-setup',reason:publicationReason(e,c),...(e.status?{httpStatus:e.status}:{}),...(e.bufferId?{bufferId:e.bufferId}:{})};console.error('[publish] Winner publication stopped: '+report.publication.winner.reason);return false;}
@@ -43,7 +43,7 @@ export async function finalize(report,c,{publisher=null,publishWinnerPosts=false
       failed=true;report.publication.top={state:'review_required',reason:e.message,...(e.status?{httpStatus:e.status}:{})};console.error('Top publication stopped: '+e.message);
     }
   } else if(c.publish&&report.publication.top==='disabled') {
-    report.publication.top={state:'skipped',reason:!png?'render-failed':report.paginationExhausted!==true?'incomplete-search':!report.ranking.length?'no-results':!publicationDateAllowed(c,report,today)?'date-or-test-opt-in':'access-denied-or-rate-limited'};
+    report.publication.top={state:'skipped',reason:!png?'render-failed':!rankingReady(report)?'incomplete-search':!report.ranking.length?'no-results':!publicationDateAllowed(c,report,today)?'date-or-test-opt-in':'access-denied-or-rate-limited'};
   }
   console.log('[publish] Ranking image: '+(report.publication.top?.state??report.publication.top));
   const csv=csvFor(report);

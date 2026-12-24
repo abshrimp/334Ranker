@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {csvFor,compactReport} from './live-ranking.mjs';
+import {csvFor,compactReport,rankingReady} from './live-ranking.mjs';
 import {claim} from './delivery.mjs';
 import {publicationDateAllowed} from './run-mode.mjs';
 
@@ -39,6 +39,6 @@ export async function publishOnce(c, report, kind, fn, claimFn=claim) {
   }
 }
 export function canPublishTop(c, report, today) {
-  return c.publish && publicationDateAllowed(c,report,today) && report.paginationExhausted===true &&
+  return c.publish && publicationDateAllowed(c,report,today) && rankingReady(report) &&
     report.ranking.length>0 && ![401,403,429].includes(report.publication?.winner?.httpStatus) && (report.publication?.top===undefined||report.publication.top==='disabled');
 }
