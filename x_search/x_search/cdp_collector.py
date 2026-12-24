@@ -721,6 +721,10 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
         rows = run_search(cdp, config, on_progress, status, on_early, profile=profile)
         time.sleep(3)
         return rows
+    except ChallengeError:
+        # Keep diagnostics private on the VM; do not navigate, retry, or solve the challenge.
+        save_session_diagnostic(cdp, profile, status, 'cloudflare-challenge', prefix='.ranker-challenge-')
+        raise
     except SessionError as exc:
         save_session_diagnostic(cdp, profile, status, exc.detail)
         raise

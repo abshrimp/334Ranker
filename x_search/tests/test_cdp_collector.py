@@ -674,3 +674,24 @@ def test_early_screenshot_is_bounded_and_skipped_near_deadline(monkeypatch, tmp_
     mod.save_early_diagnostic(cdp, tmp_path, lambda *a: calls.append(a), 'no-response', 4000)
     assert calls[-1] == (0.5, '.ranker-early-', 'no-response')
     assert cdp.timeout == 20
+
+
+def test_challenge_saves_private_diagnostic_and_never_retries(monkeypatch, tmp_path):
+    import sys
+    import x_search.cdp_collector as mod
+    (tmp_path / 'Local State').touch()
+    monkeypatch.setenv('DISPLAY', ':99')
+    monkeypatch.setattr(mod.shutil, 'which', lambda _: '/usr/bin/chrome')
+    monkeypatch.setitem(sys.modules, 'websocket', SimpleNamespace())
+    calls = []
+    cdp = object()
+    monkeypatch.setattr(mod, 'start_with_retry', lambda *args: ('process', 'ws', cdp))
+    def fail(*args, **kwargs):
+        calls.append('search')
+        raise ChallengeError('HTTP 403: security challenge')
+    monkeypatch.setattr(mod, 'run_search', fail)
+    monkeypatch.setattr(mod, 'save_session_diagnostic', lambda c, p, status, detail, prefix: calls.append((c, p, detail, prefix)))
+    monkeypatch.setattr(mod, 'close_chrome', lambda *args: calls.append('close'))
+    with pytest.raises(ChallengeError):
+        mod.collect_cdp(SimpleNamespace(headless=False), tmp_path)
+    assert calls == ['search', (cdp, tmp_path, 'cloudflare-challenge', '.ranker-challenge-'), 'close']

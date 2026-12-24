@@ -86,7 +86,7 @@ try {
   }
   let searchStarted=null;
   const preparationStarted=now();
-  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,rankingStatus:result.exhausted?'final':'provisional',stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
+  const makeReport=result=>({...rankLive(day,result.rows,target,cutoff,c),pages:result.pages,paginationExhausted:result.exhausted,rankingStatus:result.exhausted?'final':result.limitReached?'limited':'provisional',stopReason:result.reason??null,metadata,...(result.diagnostic?{searchDiagnostic:result.diagnostic}:{}),preparationStartedAt:new Date(preparationStarted).toISOString(),...(searchStarted!==null?{searchStartedAt:new Date(searchStarted).toISOString()}:{}),scheduledAt:new Date(scheduled).toISOString(),...runFields,publication,...(publishProblem?{publicationError:publishProblem}:{})});
   report=makeReport({rows:[],pages:0,exhausted:false,reason:'preparing-browser'});
   await saveReport(c,report);
   console.log('[search] Preparing x-search | max scrolls: '+c.maxScroll+' | wait: '+c.scrollWaitMs+' ms | attempts: '+c.readAttempts);
@@ -172,10 +172,6 @@ try {
     combined=applyOfficialSupplement(combined,official);
     if(['completed','partial'].includes(official.metadata.state)){
       console.log('[merge] Including official rows: '+official.rows.length+' | Unique: '+combined.rows.length);
-      const enriched=await enrichOfficialProfiles(combined.rows,c,{log:message=>console.log('[profiles] '+message)});
-      combined={...combined,rows:enriched.rows};
-      metadata.official.profiles=enriched.summary;
-      console.log('[official] Profiles: '+enriched.summary.completed+'/'+enriched.summary.users+' | FxTwitter requests: '+enriched.summary.requested+' | Incomplete: '+enriched.summary.incomplete);
       if(official.metadata.state==='partial')console.warn('[official] Partial supplement retained: '+official.metadata.reason);
       console.log('[official] Added: '+official.rows.length+' | Received: '+official.metadata.received+' | Pages: '+official.metadata.pages+' | Excluded: '+official.metadata.excluded+' | Unlisted: '+official.metadata.omitted);
     }else{
@@ -189,19 +185,26 @@ try {
     const recovery=await recoverOfficial(combined,target,cutoff,c,{wait:correctedWait,log:message=>console.log('[official fallback] '+message)});
     combined=recovery.result;
     metadata.officialFallback={...recovery.metadata,discordNotified:notified};
-    if(['completed','partial'].includes(recovery.metadata.state)){
-      const enriched=await enrichOfficialProfiles(combined.rows,c,{log:message=>console.log('[profiles] '+message)});
-      combined={...combined,rows:enriched.rows};
-      metadata.officialFallback.profiles=enriched.summary;
-    }
   }
-  console.log('[ranking] Building '+(combined.exhausted?'final':'provisional')+' report');
+  if(combined.rows.some(row=>row.source==='official')){
+    metadata.primarySource=metadata.source;
+    const mixed=combined.rows.some(row=>row.source!=='official');
+    metadata.source=mixed?'mixed':metadata.officialFallback?'official-fallback':'official-supplement';
+    metadata.operation=mixed?metadata.operation+'+RecentSearch':'RecentSearch';
+    const enriched=await enrichOfficialProfiles(combined.rows,c,{log:message=>console.log('[profiles] '+message)});
+    combined={...combined,rows:enriched.rows};
+    metadata.profiles=enriched.summary;
+    if(['completed','partial','limited'].includes(metadata.officialFallback?.state))metadata.officialFallback.profiles=enriched.summary;
+    else metadata.official.profiles=enriched.summary;
+  }
+  console.log('[search] API pages | One-second supplement: '+(metadata.official.pages??0)+' | Window recovery: '+(metadata.officialFallback?.pages??0));
+  console.log('[ranking] Building '+(combined.exhausted?'final':combined.limitReached?'limited':'provisional')+' report');
   report=makeReport(combined);
   await saveReport(c,report);
   console.log('[ranking] JSON/CSV saved');
-  if(!combined.exhausted){failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(combined.reason??'unknown')+'; pages: '+combined.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
+  if(!combined.exhausted){if(!combined.limitReached)failed=true;console.warn('Incomplete search; publication suppressed; reason: '+(combined.reason??'unknown')+'; pages: '+combined.pages+(result.diagnostic?'; diagnostic: '+JSON.stringify(result.diagnostic):''));}
   if(observation){await finishObservation();await saveReport(c,report);}
-  console.log('[search] '+(combined.exhausted?'Finished':'Incomplete')+' | Responses: '+combined.pages+' | Collected: '+combined.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
+  console.log('[search] '+(combined.exhausted?'Finished':combined.limitReached?'Limited':'Incomplete')+' | Responses: '+combined.pages+' | Collected: '+combined.rows.length+' | Duration: '+(searchStarted===null?'not started':((now()-searchStarted)/1000).toFixed(1)+' s'));
   console.log('[ranking] Valid posts: '+report.validPosts+' | Participants: '+report.participants+' | Winners: '+report.ranking.filter(r=>r.rank===1).length);
 }catch(e){failed=true;console.error('Collection stopped: '+e.message);if(report){report.collectionError=e.message;if(!report.paginationExhausted)report.stopReason='collection-failed';try{await saveReport(c,report)}catch{console.error('Could not save failure report')}}}
 if(observation){await finishObservation();if(report){try{await saveReport(c,report)}catch{failed=true;}}}
