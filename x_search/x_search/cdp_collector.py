@@ -608,7 +608,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None, pro
                     scroll_search(cdp, events, config, status, deadline)
                     while events.pending and time.monotonic()<deadline:
                         events.pump(min(0.25,max(0,deadline-time.monotonic())))
-            except TransientError:
+            except (TransientError, TimelineNotFound):
                 # Early collection is optional. Do not retry it or suppress
                 # access/session/challenge or unexpected response errors.
                 reason = 'temporary-failure'
