@@ -235,3 +235,17 @@ test('38 users in second zero use only two pages and do not query second one',as
  }});
  assert.deepEqual(calls,[null,'p2']);assert.equal(result.participants,38);assert.equal(result.completedSeconds,1);assert.equal(result.limitReached,true);
 });
+
+import {rankLive,rankingReady,reuseFirstSecond} from '../src/live-ranking.mjs';
+test('only completed first second with 30 distinct ranked users can replace recovery',()=>{
+ const rows=Array.from({length:30},(_,i)=>({userId:String(i+1),id:id(970+i),text:'334'}));
+ const report=()=>rankLive('test',rows,target,cutoff,{keyword:'334'});
+ const meta={state:'completed',boundary:999,pages:1};
+ const reused=reuseFirstSecond(report(),meta);
+ assert.equal(reused.requests,0);
+ assert.ok(rankingReady({...report(),rankingStatus:'final',rankingCoverage:'participant-limit',
+  stopReason:reused.reason,metadata:{officialFallback:reused}}));
+ for(const state of ['partial','failed','skipped'])assert.equal(reuseFirstSecond(report(),{...meta,state}),null);
+ rows.push({...rows[0],id:id(1000)});
+ assert.equal(reuseFirstSecond(report(),meta),null);
+});

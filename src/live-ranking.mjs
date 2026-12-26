@@ -31,3 +31,11 @@ export function rankingReady(report){
   Number.isSafeInteger(recovery.completedSeconds)&&recovery.completedSeconds>0&&
   Number.isSafeInteger(recovery.participants)&&recovery.participants>=RECOVERY_USER_LIMIT;
 }
+
+export function reuseFirstSecond(report,official){
+ if(official?.state!=='completed'||official.boundary!==999||!(official.pages>0))return null;
+ const participants=report.ranking.filter(r=>r.elapsedMs>=0&&r.elapsedMs<1000).length;
+ if(participants<RECOVERY_USER_LIMIT)return null;
+ return {state:'limited',limitReached:true,reason:'participant-limit-reached',order:'oldest-first',
+  completedSeconds:1,participants,pages:0,requests:0,reusedSupplement:true};
+}
