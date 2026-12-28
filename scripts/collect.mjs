@@ -7,7 +7,7 @@ import {searchWithFallback,androidFallback} from '../src/search-fallback.mjs';
 import {searchBackend} from '../src/x-search-ssh.mjs';
 import {earlySearchAt,browserPreparationAt,mergeSearchRows} from '../src/early-search.mjs';
 import {settings,liveQuery,waitUntil} from '../src/settings.mjs';
-import {rankLive,rankingReady} from '../src/live-ranking.mjs';
+import {rankLive,rankingReady,reuseFirstSecond} from '../src/live-ranking.mjs';
 import {checkEarlyOfficial,applyOfficialSupplement,recoverOfficial,warnOfficialFallback} from '../src/official-search.mjs';
 import {enrichOfficialProfiles} from '../src/profile-enrichment.mjs';
 import {Publisher} from '../src/publish.mjs';
@@ -136,7 +136,7 @@ try {
     if(status.code==='early-partial')metadata.early={...metadata.early,reason:status.detail??'temporary-failure'};
     console.log('[search] '+message);
     if(status.code==='browser-ready')console.log('[search] Preparation finished at '+localTime(now()));
-    if(status.code==='page-open'){
+    if(status.code==='page-open'&&searchStarted===null){
       const started=status.startedAtMs??now();
       if(searchStarted===null)searchStarted=started;
       console.log('[search] Search navigation: '+localTime(started)+(replay?'':' | Schedule offset: '+(started-scheduled)+' ms'));
@@ -178,7 +178,12 @@ try {
       console.warn('[official] Optional supplement failed; continuing with primary search: '+official.metadata.reason);
     }
   }
-  if(!combined.exhausted){
+  const reused=!combined.exhausted&&reuseFirstSecond(makeReport(combined),metadata.official);
+  if(reused){
+    combined={...combined,limitReached:true,reason:reused.reason};
+    metadata.officialFallback=reused;
+    console.log('[official] Reused completed first second | Participants: '+reused.participants+' | Recovery requests: 0');
+  }else if(!combined.exhausted){
     console.warn('[official] Final search incomplete; starting full-window recovery');
     const notified=await warnOfficialFallback(day);
     if(!notified)console.warn('[official] Discord warning unavailable or failed');

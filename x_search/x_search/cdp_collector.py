@@ -22,6 +22,10 @@ from .errors import AccessError, ChallengeError, CollectionError, ResponseError,
 from .parser import timeline_instructions, parse_search_timeline, pagination_status
 
 
+class TimelineNotFound(ResponseError):
+    """A search timeline returned 404 without an access challenge."""
+
+
 def check_status(status, headers=None):
     if any(k.lower() == 'cf-mitigated' and str(v).lower() == 'challenge'
            for k, v in (headers or {}).items()):
@@ -284,6 +288,12 @@ class SearchEvents:
                 self.status('http-response', source='search-timeline' if is_search else 'navigation', httpStatus=code)
             try:
                 check_status(code, response.get('headers'))
+            except ResponseError as exc:
+                if is_search and code == 404:
+                    if self.first_only or (self.loader and p.get('loaderId') != self.loader):
+                        return
+                    raise TimelineNotFound(str(exc)) from exc
+                raise
             except TransientError:
                 # A frozen early snapshot ignores late temporary search failures only.
                 # Account restrictions and challenges still propagate.
@@ -598,7 +608,7 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None, pro
                     scroll_search(cdp, events, config, status, deadline)
                     while events.pending and time.monotonic()<deadline:
                         events.pump(min(0.25,max(0,deadline-time.monotonic())))
-            except TransientError:
+            except (TransientError, TimelineNotFound):
                 # Early collection is optional. Do not retry it or suppress
                 # access/session/challenge or unexpected response errors.
                 reason = 'temporary-failure'
@@ -622,6 +632,26 @@ def run_search(cdp, config, on_progress=None, on_status=None, on_early=None, pro
     # Same Chrome, same tab and same WebSocket. A new document loader separates phases.
     final = SearchEvents(cdp, config, on_progress, status)
     final.main_frame = events.main_frame
+    try:
+        return collect_final(cdp, final, config, status)
+    except TimelineNotFound:
+        if not config.max_retries:
+            raise
+        delay = min(config.retry_base_sec, config.retry_max_sec)
+        status('retry', seconds=delay)
+        time.sleep(delay)
+        # Keep validated posts, but require fresh pagination from the new document.
+        fresh = SearchEvents(cdp, config, on_progress, status)
+        fresh.main_frame = final.main_frame
+        fresh.rows.update(final.rows)
+        def report_progress(rows, pages, exhausted):
+            on_progress(rows, final.pages + pages, exhausted)
+        if on_progress:
+            fresh.progress = report_progress
+        return collect_final(cdp, fresh, config, status)
+
+
+def collect_final(cdp, final, config, status):
     start_search(cdp, final, config, status, 'page-open')
     final.pump(wait_with_jitter(config.initial_wait_ms, config.initial_wait_jitter_ms) / 1000)
     guard = scroll_search(cdp, final, config, status)
@@ -717,7 +747,7 @@ def collect_cdp(config, profile, binary='google-chrome', on_progress=None, on_st
     status = on_status or (lambda *a, **kw: None)
     process, ws, cdp = start_with_retry(lambda:open_chrome(profile,binary,config,websocket),config,status)
     try:
-        # Startup retries end before the first X navigation. Never retry account or search failures.
+        # Startup retries end before the first X navigation. Only a final timeline 404 can reopen search once.
         rows = run_search(cdp, config, on_progress, status, on_early, profile=profile)
         time.sleep(3)
         return rows
